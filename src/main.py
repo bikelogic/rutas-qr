@@ -109,11 +109,11 @@ def procesar_rutas():
     print("="*60)
     print("\nLos resultados han sido escritos en el Google Spreadsheet.")
     print("Columnas de resultados:")
-    print("  - Columna F-G: Zona Fàbriques (direcciones + códigos)")
-    print("  - Columna I-J: Zona Centre (direcciones + códigos)")
-    print("  - Columna L-M: Zona Mirasol (direcciones + códigos)")
-    print("  - Columna O-P: Fuera de polígonos (direcciones + códigos)")
-    print("  - Columna Q: No encontradas")
+    print("  - Columnas G-H: Zona Fàbriques (direcciones + códigos)")
+    print("  - Columnas J-K: Zona Centre (direcciones + códigos)")
+    print("  - Columnas M-N: Zona Mirasol (direcciones + códigos)")
+    print("  - Columnas P-Q: Fuera de polígonos (direcciones + códigos)")
+    print("  - Columna R: No encontradas")
 
 
 def main():
