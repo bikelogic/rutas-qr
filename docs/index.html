@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Escáner de Códigos de Barras - BikeLogic</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="scanner/styles.css">
 </head>
 <body>
     <div class="container">
@@ -12,7 +12,7 @@
         
         <div class="scanner-container">
             <div id="interactive" class="viewport"></div>
-            <div class="scan-line" id="scanLine" style="display: none;"></div>
+            <div class="scan-line" id="scanLine"></div>
         </div>
 
         <div class="controls">
@@ -26,10 +26,10 @@
         </div>
 
         <!-- Modal para entrada manual -->
-        <div id="manualModal" class="modal" style="display: none;">
+        <div id="manualModal" class="modal">
             <div class="modal-content">
                 <h3>⌨️ Introducir Código Manualmente</h3>
-                <p style="font-size: 0.9rem; color: #aaa; margin-bottom: 15px;">Escribe el código de barras si el lector no puede leerlo</p>
+                <p class="manual-input-hint">Escribe el código de barras si el lector no puede leerlo</p>
                 <input type="text" id="manualCodeInput" placeholder="Ej: 1234567890" autocomplete="off" inputmode="numeric">
                 <div class="modal-buttons">
                     <button id="manualCancelBtn" class="cancel-btn">Cancelar</button>
@@ -39,7 +39,7 @@
         </div>
 
         <!-- Modal para Exceso de Peso/Volumen -->
-        <div id="excesoModal" class="modal" style="display: none;">
+        <div id="excesoModal" class="modal">
             <div class="modal-content modal-exceso">
                 <h3>⚖️ Excés de Pes/Volum</h3>
                 
@@ -53,7 +53,7 @@
                             <button id="excesoScanBtn" class="scan-start-btn">
                                 📷
                             </button>
-                            <button id="excesoStopBtn" class="scan-stop-btn" style="display:none;">
+                            <button id="excesoStopBtn" class="scan-stop-btn">
                                 <span class="btn-icon">⏹️</span> Parar
                             </button>
                         </div>
@@ -63,11 +63,11 @@
                             <button id="excesoSearchBtn" class="search-btn">🔍</button>
                         </div>
                     </div>
-                    <div id="excesoBarcodeResult" class="barcode-result" style="display:none;"></div>
+                    <div id="excesoBarcodeResult" class="barcode-result"></div>
                 </div>
                 
                 <!-- Paso 2: Datos del exceso (oculto hasta encontrar código) -->
-                <div id="excesoStep2" class="exceso-step" style="display: none;">
+                <div id="excesoStep2" class="exceso-step">
                     <div class="exceso-info-found">
                         <div class="info-row">
                             <span class="info-label">Codi:</span>
@@ -84,8 +84,8 @@
                     </div>
                     
                     <!-- Campos editables para códigos no encontrados -->
-                    <div id="excesoManualFields" class="exceso-manual-fields" style="display: none;">
-                        <p style="font-size: 0.9rem; color: #f59e0b; margin-bottom: 10px;">⚠️ Codi no trobat. Introdueix PCS i Customer manualment:</p>
+                    <div id="excesoManualFields" class="exceso-manual-fields">
+                        <p class="manual-fields-warning">⚠️ Codi no trobat. Introdueix PCS i Customer manualment:</p>
                         <div class="form-group">
                             <label for="excesoManualPcs">PCS *</label>
                             <input type="text" id="excesoManualPcs" placeholder="Ex: 5" autocomplete="off">
@@ -129,7 +129,7 @@
                     </div>
                 </div>
                 
-                <div id="excesoStatus" class="exceso-status" style="display:none;"></div>
+                <div id="excesoStatus" class="exceso-status"></div>
                 
                 </div> <!-- Cierre de modal-exceso-content -->
                 
@@ -141,7 +141,7 @@
         </div>
 
         <!-- Modal para Borrar Exceso -->
-        <div id="deleteExcesoModal" class="modal" style="display: none;">
+        <div id="deleteExcesoModal" class="modal">
             <div class="modal-content modal-delete-exceso">
                 <h3>🗑️ Esborrar Excés</h3>
                 
@@ -154,7 +154,7 @@
                             <button id="deleteExcesoScanBtn" class="scan-start-btn">
                                 📷
                             </button>
-                            <button id="deleteExcesoStopBtn" class="scan-stop-btn" style="display:none;">
+                            <button id="deleteExcesoStopBtn" class="scan-stop-btn">
                                 <span class="btn-icon">⏹️</span> Parar
                             </button>
                         </div>
@@ -165,7 +165,7 @@
                         </div>
                     </div>
                     
-                    <div id="deleteExcesoStatus" class="exceso-status" style="display:none;"></div>
+                    <div id="deleteExcesoStatus" class="exceso-status"></div>
                 </div>
                 
                 <div class="modal-buttons">
@@ -194,13 +194,13 @@
                     <div id="colNum" class="number">-</div>
                 </div>
             </div>
-            <div id="cellContent" class="cell-content" style="display: none;"></div>
+            <div id="cellContent" class="cell-content"></div>
         </div>
 
         <div class="history">
             <h3>📜 Historial</h3>
             <div id="historyList">
-                <div class="history-item" style="color: #666;">Sin escaneos todavía</div>
+                <div class="history-item history-empty">Sin escaneos todavía</div>
             </div>
         </div>
 
@@ -212,6 +212,6 @@
     <!-- html5-qrcode - Biblioteca más precisa para códigos de barras (usa ZXing) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
     <script src="runtime-config.js"></script>
-    <script src="app.js"></script>
+    <script src="scanner/app.js"></script>
 </body>
 </html>

@@ -4,10 +4,9 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const docs = path.join(__dirname, '..', 'docs');
-const server = fs.readFileSync(path.join(docs, 'apps_script_reorder_addition.js'), 'utf8');
-const editor = fs.readFileSync(path.join(docs, 'reorder.html'), 'utf8')
-    .match(/<script>([\s\S]+?)<\/script>/)[1];
+const reorder = path.join(__dirname, '..', 'docs', 'reorder');
+const server = fs.readFileSync(path.join(reorder, 'apps_script_reorder_addition.js'), 'utf8');
+const editor = fs.readFileSync(path.join(reorder, 'app.js'), 'utf8');
 
 function zones(address) {
     return {

@@ -18,15 +18,15 @@ BikeLogic/
 │   ├── street_name_corrector.py # Corrección de nombres de calles
 │   └── bike.py              # Modelo de datos de bicicleta
 │
-├── web/                     # Aplicación web de escaneo de códigos
-│   └── index.html          # Escáner de códigos de barras
-│
 ├── data/                    # Datos y recursos
 │   └── carrers_SantCugat.csv  # Calles de Sant Cugat
 │
-├── docs/                    # Documentación
-│   ├── README.md           # Documentación original
-│   └── INSTALL.md          # Guía de instalación
+├── docs/                    # Webs de BikeLogic
+│   ├── index.html           # Página del escáner
+│   ├── scanner/             # JavaScript y CSS del escáner
+│   ├── reorder.html         # Página del editor de rutas
+│   ├── reorder/             # JavaScript, CSS, Apps Script y guía del editor
+│   └── runtime-config.js    # Configuración compartida por las dos páginas
 │
 ├── tests/                   # Tests (por añadir)
 │
@@ -68,25 +68,23 @@ python main.py
 
 ## 📱 Escáner de Códigos de Barras
 
-La carpeta `web/` contiene una aplicación web móvil para escanear códigos de barras y buscarlos en Google Sheets.
+Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.
 
 ### Deploy en GitHub Pages
 
 1. Sube el repositorio a GitHub
 2. Ve a Settings > Pages
-3. Selecciona la rama y carpeta `/web`
+3. Selecciona la rama y la carpeta `/docs`
 4. ¡Listo! Tendrás una URL pública
 
 ### Deploy en Netlify
 
-1. Arrastra la carpeta `web/` a [Netlify Drop](https://app.netlify.com/drop)
+1. Arrastra la carpeta `docs/` a [Netlify Drop](https://app.netlify.com/drop)
 2. O conecta el repositorio de GitHub para deploy automático
-
-Ver más detalles en [`web/README.md`](web/README.md) (si existe).
 
 ### Acceso restringido al editor de rutas
 
-El editor lee y guarda las rutas con la cuenta de Google del usuario. La [guía del editor privado](docs/REORDER_SETUP.md) explica cómo configurar el Sheet, el ejecutable de Apps Script y Live Server.
+Abre `docs/reorder.html` para usar el editor de rutas. Lee y guarda las rutas con la cuenta de Google del usuario. La [guía del editor privado](docs/reorder/SETUP.md) explica cómo configurar el Sheet, el ejecutable de Apps Script y Live Server.
 
 ## 🛠️ Tecnologías
 

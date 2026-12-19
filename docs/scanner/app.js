@@ -934,7 +934,7 @@ async function submitExceso() {
     const statusEl = document.getElementById('excesoStatus');
     
     // Si los campos manuales están visibles, validarlos y usarlos
-    const manualFieldsVisible = document.getElementById('excesoManualFields').style.display !== 'none';
+    const manualFieldsVisible = getComputedStyle(document.getElementById('excesoManualFields')).display !== 'none';
     if (manualFieldsVisible) {
         const manualPcs = document.getElementById('excesoManualPcs').value.trim();
         const manualCustomer = document.getElementById('excesoManualCustomer').value.trim();

@@ -19,7 +19,7 @@ El editor usa un cliente OAuth de Google y un despliegue de tipo **Ejecutable de
 ## 3. Apps Script
 
 1. Crea un proyecto dedicado al editor o utiliza el proyecto existente si solo contiene código del editor. Pega el contenido de [apps_script_reorder_addition.js](apps_script_reorder_addition.js) en `Code.gs`. Un proyecto separado permite aplicar los permisos del editor sin afectar al script de excesos u otras herramientas.
-2. En **Configuración del proyecto**, vincula Apps Script al **número del proyecto de Google Cloud** del paso anterior. Activa la opción de mostrar el manifiesto y copia [reorder-appsscript.json](reorder-appsscript.json) en `appsscript.json`. El manifiesto declara el servicio avanzado de Sheets y los dos permisos OAuth.
+2. En **Configuración del proyecto**, vincula Apps Script al **número del proyecto de Google Cloud** del paso anterior. Activa la opción de mostrar el manifiesto y copia [appsscript.json](appsscript.json) en el manifiesto del proyecto. El archivo declara el servicio avanzado de Sheets y los dos permisos OAuth.
 3. En **Propiedades de la secuencia de comandos**, configura estos valores.
 
    | Propiedad | Valor |
@@ -32,6 +32,6 @@ El editor usa un cliente OAuth de Google y un despliegue de tipo **Ejecutable de
 
 ## 4. Live Server
 
-Rellena `REORDER_GOOGLE_CLIENT_ID` y `REORDER_SCRIPT_DEPLOYMENT_ID` en [runtime-config.js](runtime-config.js). Son identificadores. Mantén fuera de ese archivo los secretos OAuth y las credenciales de servicio.
+Rellena `REORDER_GOOGLE_CLIENT_ID` y `REORDER_SCRIPT_DEPLOYMENT_ID` en [runtime-config.js](../runtime-config.js). Son identificadores. Mantén fuera de ese archivo los secretos OAuth y las credenciales de servicio.
 
 Abre `docs/reorder.html` con **Open with Live Server**. Pulsa **Connectar amb Google**, elige una cuenta autorizada y acepta los permisos. En la copia de prueba, mueve dos direcciones y comprueba que aparece **Canvis desats** y que el orden cambia en `Hoja 1`. Desde una segunda pestaña abierta con el orden anterior, intenta guardar otro cambio para comprobar el aviso de conflicto.
