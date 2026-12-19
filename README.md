@@ -84,6 +84,10 @@ La carpeta `web/` contiene una aplicación web móvil para escanear códigos de 
 
 Ver más detalles en [`web/README.md`](web/README.md) (si existe).
 
+### Acceso restringido al editor de rutas
+
+El editor lee y guarda las rutas con la cuenta de Google del usuario. La [guía del editor privado](docs/REORDER_SETUP.md) explica cómo configurar el Sheet, el ejecutable de Apps Script y Live Server.
+
 ## 🛠️ Tecnologías
 
 - **Python 3.8+**
