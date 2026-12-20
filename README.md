@@ -66,6 +66,8 @@ cd src
 python main.py
 ```
 
+La salida habitual resume el lote. Para revisar cómo se han limpiado las direcciones, ejecuta `python main.py --diagnostico` en una consola privada. Si Google Maps falla o deniega las consultas, el programa conserva las rutas anteriores. Las direcciones para las que Google confirma que no hay resultado se escriben en la columna R.
+
 ## 📱 Escáner de Códigos de Barras
 
 Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.

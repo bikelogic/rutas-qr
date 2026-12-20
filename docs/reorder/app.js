@@ -44,10 +44,14 @@ function connectGoogle() {
     }
     connecting = true;
     updateControls();
-    const connectionFailed = () => {
+    const connectionFailed = ({ type } = {}) => {
         connecting = false;
         updateControls();
-        setStatus('❌', 'Connexió amb Google incompleta. Revisa els permisos i torna-ho a provar.', 'error');
+        const messages = {
+            popup_failed_to_open: 'El navegador no ha pogut obrir la finestra de Google. Permet les finestres emergents i torna-ho a provar.',
+            popup_closed: 'La finestra de Google s’ha tancat abans d’acabar la connexió.',
+        };
+        setStatus('❌', messages[type] || 'Connexió amb Google incompleta. Revisa els permisos i torna-ho a provar.', 'error');
     };
     try {
         oauth.initTokenClient({
@@ -90,17 +94,25 @@ async function runReorder(request) {
             headers: { Authorization: `Bearer ${googleToken.value}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ function: 'reorderRoutes', parameters: [request] }),
         },
-    );
+    ).catch(() => {
+        throw new Error('No s’ha pogut contactar amb Apps Script. Revisa la connexió i torna-ho a provar.');
+    });
     if (response.status === 401) {
         googleToken = null;
         throw new Error('La sessió ha caducat. Torna a connectar amb Google.');
     }
+    if (response.status === 403) {
+        throw new Error('Google ha denegat l’accés (HTTP 403). Revisa el compte i el desplegament.');
+    }
+    if (response.status === 429) {
+        throw new Error('Google ha limitat les peticions (HTTP 429). Torna-ho a provar més tard.');
+    }
     if (!response.ok) {
         throw new Error(`Google ha rebutjat la petició (HTTP ${response.status}). Revisa l’accés i el desplegament.`);
     }
-    const operation = await response.json();
-    const result = operation.response?.result;
-    if (operation.done !== true || operation.error || typeof result?.ok !== 'boolean') {
+    const operation = await response.json().catch(() => null);
+    const result = operation?.response?.result;
+    if (operation?.done !== true || operation.error || typeof result?.ok !== 'boolean') {
         throw new Error('Apps Script no ha confirmat l’operació.');
     }
     if (result.status === 'forbidden') {

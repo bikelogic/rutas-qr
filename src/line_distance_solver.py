@@ -154,12 +154,10 @@ def ordenar_por_linea(geocoded_addresses, linea_puntos):
             
             # Verificar que los valores sean válidos
             if posicion is None or distancia is None or not isinstance(posicion, (int, float)) or not isinstance(distancia, (int, float)):
-                print(f"  ⚠️ Valores inválidos para '{address[:50]}...': pos={posicion}, dist={distancia}")
                 direcciones_problematicas.append((float('inf'), float('inf'), (coords, address, codigos_barras)))
             else:
                 direcciones_con_posicion.append((posicion, distancia, (coords, address, codigos_barras)))
-        except Exception as e:
-            print(f"  ⚠️ Error procesando '{address[:50]}...': {e}")
+        except Exception:
             # Colocar al final si hay error
             direcciones_problematicas.append((float('inf'), float('inf'), (coords, address, codigos_barras)))
     
@@ -196,17 +194,7 @@ def procesar_zonas_con_linea(zonas_dict, lineas_por_zona=None):
     
     for zona_name, direcciones in zonas_dict.items():
         if direcciones and zona_name in lineas_por_zona:
-            print(f"Procesando zona {zona_name} con línea de ruta ({len(direcciones)} direcciones)...")
             linea = lineas_por_zona[zona_name]
-            
-            # Mostrar info de entrada
-            print(f"  Direcciones de entrada:")
-            for i, item in enumerate(direcciones[:3], 1):
-                coords = item[0]
-                address = item[1]
-                print(f"    {i}. {address[:60]}... → {coords}")
-            if len(direcciones) > 3:
-                print(f"    ... y {len(direcciones) - 3} más")
             
             # Ordenar
             resultado = ordenar_por_linea(direcciones, linea)
@@ -214,9 +202,7 @@ def procesar_zonas_con_linea(zonas_dict, lineas_por_zona=None):
             
             # Verificar resultado
             if len(resultado) != len(direcciones):
-                print(f"  ⚠️ ADVERTENCIA: Entrada={len(direcciones)}, Salida={len(resultado)}")
-            else:
-                print(f"  ✓ Ordenadas correctamente: {len(resultado)} direcciones")
+                print(f"  ⚠️ {zona_name}: Entrada={len(direcciones)}, Salida={len(resultado)}")
         elif direcciones:
             # Si no hay línea definida para la zona, mantener el orden original
             print(f"  ⚠️ Zona {zona_name}: No hay línea de ruta definida, manteniendo orden original")

@@ -19,7 +19,15 @@ const scannerGoogle = (() => {
                 client_id: clientId,
                 scope: scopes.join(' '),
                 include_granted_scopes: false,
-                error_callback: failed,
+                error_callback({ type } = {}) {
+                    if (type === 'popup_failed_to_open') {
+                        reject(new Error('El navegador no ha pogut obrir la finestra de Google. Permet les finestres emergents i torna-ho a provar.'));
+                    } else if (type === 'popup_closed') {
+                        reject(new Error('La finestra de Google s’ha tancat abans d’acabar la connexió.'));
+                    } else {
+                        failed();
+                    }
+                },
                 callback(result) {
                     if (!result.access_token || !oauth.hasGrantedAllScopes(result, ...scopes)) {
                         failed();
@@ -51,16 +59,23 @@ const scannerGoogle = (() => {
                 headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({ function: functionName, parameters: [request] }),
             },
-        );
-        if (response.status === 401 || response.status === 403) {
+        ).catch(() => {
+            throw new Error('No s’ha pogut contactar amb Apps Script. Revisa la connexió i torna-ho a provar.');
+        });
+        if (response.status === 401) {
             if (session.token === credential) session.token = null;
-            throw new Error(`Google ha denegat l’accés (HTTP ${response.status}). Revisa el compte i el desplegament.`);
+            throw new Error('La sessió de Google ja no és vàlida. Torna a connectar.');
         }
+        if (response.status === 403) {
+            if (session.token === credential) session.token = null;
+            throw new Error('Google ha denegat l’accés (HTTP 403). Revisa el compte i el desplegament.');
+        }
+        if (response.status === 429) throw new Error('Google ha limitat les peticions (HTTP 429). Torna-ho a provar més tard.');
         if (!response.ok) throw new Error(`Google no ha confirmat l’operació (HTTP ${response.status}).`);
 
-        const operation = await response.json();
-        const result = operation.response?.result;
-        if (operation.done !== true || operation.error || typeof result?.ok !== 'boolean') {
+        const operation = await response.json().catch(() => null);
+        const result = operation?.response?.result;
+        if (operation?.done !== true || operation.error || typeof result?.ok !== 'boolean') {
             throw new Error('Apps Script no ha confirmat l’operació.');
         }
         if (!result.ok) {

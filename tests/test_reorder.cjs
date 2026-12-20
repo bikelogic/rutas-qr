@@ -159,8 +159,10 @@ const responseCases = [
     { name: 'rechaza la versión original', body: { ok: false, status: 'conflict' }, conflict: true },
     { name: 'devuelve un error', body: { ok: false } },
     { name: 'devuelve una respuesta sin confirmación', body: { ok: true } },
-    { name: 'falla la conexión', networkError: true },
+    { name: 'falla la conexión', networkError: true, message: /contactar amb Apps Script/ },
     { name: 'rechaza una sesión caducada', httpStatus: 401, disconnected: true },
+    { name: 'deniega el acceso', httpStatus: 403, message: /denegat l’accés/ },
+    { name: 'limita las peticiones', httpStatus: 429, message: /limitat les peticions/ },
     { name: 'deniega el acceso al usuario', body: { ok: false, status: 'forbidden' }, disconnected: true },
 ];
 
@@ -176,6 +178,7 @@ for (const scenario of responseCases) {
         };
         await vm.runInContext('saveToSheet()', context);
         assert.equal(elements.get('save-indicator').className, scenario.saved ? 'saved' : 'save-error');
+        if (scenario.message) assert.match(elements.get('save-indicator').textContent, scenario.message);
         assert.equal(vm.runInContext('dirty', context), !scenario.saved);
         assert.equal(vm.runInContext('conflict', context), Boolean(scenario.conflict));
         assert.equal(vm.runInContext('zoneItems.altres[0].addr', context), 'B');

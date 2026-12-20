@@ -237,8 +237,7 @@ function startScanner() {
         setTimeout(() => {
             initTorchSupport();
         }, 500);
-    }).catch((err) => {
-        console.error('Error iniciando cámara:', err);
+    }).catch(() => {
         statusEl.textContent = '❌ Error al acceder a la cámara. Permite el acceso.';
         statusEl.className = 'status error';
     });
@@ -250,27 +249,14 @@ function initTorchSupport() {
         const videoElement = document.querySelector('#interactive video');
         if (videoElement && videoElement.srcObject) {
             videoTrack = videoElement.srcObject.getVideoTracks()[0];
-            
             if (videoTrack) {
-                const capabilities = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
-                console.log('Track de video obtenido:', videoTrack.label);
-                console.log('Capacidades:', JSON.stringify(capabilities));
-                
-                // Habilitar botón de linterna
                 document.getElementById('torchBtn').disabled = false;
-                
-                if (capabilities.torch) {
-                    console.log('✅ Linterna soportada');
-                } else {
-                    console.log('⚠️ Torch no reportado en capacidades');
-                }
             }
         } else {
-            console.log('Video element no encontrado, reintentando...');
             setTimeout(initTorchSupport, 300);
         }
-    } catch (err) {
-        console.error('Error inicializando linterna:', err);
+    } catch {
+        console.warn('No se pudo preparar la linterna.');
     }
 }
 
@@ -352,7 +338,6 @@ function addToCodeBuffer(code, is10Digits) {
     
     bufferResetTimer = setTimeout(() => {
         if (codeBuffer.length > 0) {
-            console.log('Buffer reseteado');
             codeBuffer = [];
             const statusEl = document.getElementById('status');
             if (!isShowingResult && sheetData) {
@@ -385,8 +370,10 @@ function stopScanner() {
         const statusEl = document.getElementById('status');
         statusEl.textContent = 'Cámara detenida. Presiona "Iniciar Cámara" para continuar.';
         statusEl.className = 'status';
-    }).catch(err => {
-        console.error('Error deteniendo cámara:', err);
+    }).catch(() => {
+        const statusEl = document.getElementById('status');
+        statusEl.textContent = '❌ No se pudo detener la cámara. Vuelve a intentarlo.';
+        statusEl.className = 'status error';
     });
 }
 
@@ -395,10 +382,7 @@ let isTorchOn = false;
 let videoTrack = null;
 
 async function toggleTorch() {
-    if (!isScanning) {
-        console.log('Cámara no activa');
-        return;
-    }
+    if (!isScanning) return;
     
     const torchBtn = document.getElementById('torchBtn');
     
@@ -411,7 +395,7 @@ async function toggleTorch() {
     }
     
     if (!videoTrack) {
-        console.error('No se pudo obtener el track de video');
+        console.warn('La cámara no está disponible para usar la linterna.');
         return;
     }
     
@@ -419,7 +403,6 @@ async function toggleTorch() {
         // Toggle el estado
         const newTorchState = !isTorchOn;
         
-        console.log('Intentando poner linterna:', newTorchState);
         
         // Aplicar el constraint
         await videoTrack.applyConstraints({
@@ -428,16 +411,10 @@ async function toggleTorch() {
         
         isTorchOn = newTorchState;
         torchBtn.classList.toggle('torch-on', isTorchOn);
-        console.log('✅ Linterna:', isTorchOn ? 'ENCENDIDA' : 'APAGADA');
-        
-    } catch (err) {
-        console.error('Error controlando linterna:', err.name, err.message);
-        
-        // Verificar capacidades
-        if (videoTrack.getCapabilities) {
-            const caps = videoTrack.getCapabilities();
-            console.log('Capacidades torch:', caps.torch);
-        }
+    } catch {
+        const statusEl = document.getElementById('status');
+        statusEl.textContent = '⚠️ No se pudo cambiar el estado de la linterna.';
+        statusEl.className = 'status error';
     }
 }
 
@@ -632,8 +609,11 @@ async function startExcesoScanner() {
             () => {} // Ignorar errores de escaneo
         );
         excesoScanning = true;
-    } catch (err) {
-        console.error('Error iniciando escáner exceso:', err);
+    } catch {
+        const resultEl = document.getElementById('excesoBarcodeResult');
+        resultEl.textContent = '❌ No es pot obrir la càmera. Revisa els permisos o introdueix el codi manualment.';
+        resultEl.className = 'barcode-result error';
+        resultEl.style.display = 'block';
         document.getElementById('excesoScanBtn').style.display = 'block';
         document.getElementById('excesoStopBtn').style.display = 'none';
     }
@@ -644,8 +624,8 @@ async function stopExcesoScanner() {
     
     try {
         await excesoHtml5QrCode.stop();
-    } catch (e) {
-        console.log('Error parando escáner:', e);
+    } catch {
+        console.warn('No se pudo detener la cámara del formulario de excesos.');
     }
     
     excesoScanning = false;
@@ -919,8 +899,11 @@ async function startDeleteExcesoScanner() {
             () => {} // Ignorar errores de escaneo
         );
         deleteExcesoScanning = true;
-    } catch (err) {
-        console.error('Error iniciando escáner borrar exceso:', err);
+    } catch {
+        const statusEl = document.getElementById('deleteExcesoStatus');
+        statusEl.textContent = '❌ No es pot obrir la càmera. Revisa els permisos o introdueix el codi manualment.';
+        statusEl.className = 'exceso-status error';
+        statusEl.style.display = 'block';
         document.getElementById('deleteExcesoScanBtn').style.display = 'block';
         document.getElementById('deleteExcesoStopBtn').style.display = 'none';
     }
@@ -931,8 +914,8 @@ async function stopDeleteExcesoScanner() {
     
     try {
         await deleteExcesoHtml5QrCode.stop();
-    } catch (e) {
-        console.log('Error parando escáner:', e);
+    } catch {
+        console.warn('No se pudo detener la cámara al borrar el exceso.');
     }
     
     deleteExcesoScanning = false;

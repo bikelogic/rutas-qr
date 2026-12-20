@@ -178,11 +178,15 @@ browserCases.push(
         error: /Compte denegat/ },
     { ...browserActions[2], granted: true, failure: { message: 'Cal enviar les quatre zones i el seu ordre original.' },
         error: /…ployment.*loadScanner/ },
+    { ...browserActions[2], granted: false, popupError: 'popup_closed', error: /finestra de Google s’ha tancat/ },
+    { ...browserActions[2], granted: false, popupError: 'popup_failed_to_open', error: /Permet les finestres emergents/ },
+    { ...browserActions[2], granted: true, networkError: true, error: /contactar amb Apps Script/ },
+    { ...browserActions[2], granted: true, http: 429, error: /limitat les peticions/ },
 );
 
 for (const scenario of browserCases) {
     const { action, call, functionName, deployment, granted } = scenario;
-    const outcome = scenario.failure?.message ?? (granted ? 'permisos concedidos' : 'permisos incompletos');
+    const outcome = scenario.error ? scenario.error.source : 'permisos concedidos';
     test(`el escáner valida el acceso a ${action.action} (${outcome})`, async () => {
         const requests = [];
         let prompts = 0;
@@ -199,7 +203,8 @@ for (const scenario of browserCases) {
                     initTokenClient: options => ({
                         requestAccessToken() {
                             prompts++;
-                            options.callback({ access_token: 'test-token', expires_in: 3600 });
+                            if (scenario.popupError) options.error_callback({ type: scenario.popupError });
+                            else options.callback({ access_token: 'test-token', expires_in: 3600 });
                         },
                     }),
                     hasGrantedAllScopes: () => granted,
@@ -208,6 +213,8 @@ for (const scenario of browserCases) {
             fetch: async (url, options) => {
                 assert.equal(options.headers.Authorization, 'Bearer test-token');
                 requests.push({ url, body: JSON.parse(options.body) });
+                if (scenario.networkError) throw new Error('simulated network error');
+                if (scenario.http) return { ok: false, status: scenario.http };
                 const result = scenario.failure
                     ? { ok: false, ...scenario.failure }
                     : { ok: true, rows: [[barcode]] };
