@@ -72,6 +72,10 @@ En `Hoja 1`, el nombre de la calle aparece en amarillo si Google devuelve una co
 
 La caché conserva `location_type` y `partial_match` cuando Google los devuelve. Las entradas anteriores con `dudosa` siguen manteniendo su aviso y se completan con los datos de Google cuando se renuevan.
 
+## Importar Excel desde Gmail
+
+El importador guarda las cinco columnas de los adjuntos en A:E de la plantilla de rutas. El primer Excel válido del día sustituye el lote anterior y los siguientes se añaden debajo. La [guía del importador de Gmail](docs/importer/SETUP.md) explica cómo probarlo en la copia y activar la revisión periódica.
+
 ## 📱 Escáner de Códigos de Barras
 
 Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.

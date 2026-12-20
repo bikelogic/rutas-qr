@@ -107,7 +107,7 @@ class SheetsManager:
                    filas_eliminadas es una lista de tuplas (fila_num, codigo, texto_d)
         """
         # Leer columnas A, D y E de una vez (A=códigos, D=filtro, E=direcciones)
-        filas = self.leer_rango_filas('Hoja 1!a2:e1000')
+        filas = self.leer_rango_filas('Hoja 1!a2:e')
         
         direcciones = []
         codigos_barras = []
@@ -315,11 +315,11 @@ class SheetsManager:
         Limpia las columnas de resultados antes de escribir nuevos datos.
         
         Args:
-            columnas (list): Lista de rangos a limpiar ej: ['d2:d1000', 'e2:e1000']
+            columnas (list): Lista de rangos a limpiar ej: ['d2:d', 'e2:e']
         """
         if columnas is None:
             # La columna Q contiene los códigos de sin_zona; R contiene las no encontradas.
-            columnas = ['g2:g1000', 'h2:h1000', 'j2:j1000', 'k2:k1000', 'm2:m1000', 'n2:n1000', 'p2:p1000', 'q2:q1000', 'r2:r']
+            columnas = ['g2:g', 'h2:h', 'j2:j', 'k2:k', 'm2:m', 'n2:n', 'p2:p', 'q2:q', 'r2:r']
         
         for columna in columnas:
             self.sheet.values().clear(

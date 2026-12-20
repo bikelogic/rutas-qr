@@ -39,11 +39,26 @@ class TestColumnasResultados(unittest.TestCase):
                     (call.kwargs['range'], call.kwargs['body']['values'], call.kwargs['valueInputOption'])
                     for call in self.values.update.call_args_list
                 ]
-                self.assertIn('Hoja 1!q2:q1000', rangos_limpios)
+                self.assertIn('Hoja 1!q2:q', rangos_limpios)
                 self.assertIn('Hoja 1!r2:r', rangos_limpios)
                 errores = [(rango, valores, 'USER_ENTERED') for rango, valores in escrituras_errores]
                 self.assertEqual(escrituras, escrituras_altres + errores)
                 self.values.get.assert_not_called()
+
+    def test_lectura_de_lotes_acumulados(self):
+        casos = [
+            ('una fila', [['0012345678', 1, 'Cliente', '', 'Carrer A']], ['Carrer A'], []),
+            ('envío más allá de la fila 1000', [[]] * 1000 + [
+                ['0012345678', 1, 'Cliente', '', 'Carrer A'],
+                ['0023456789', 1, 'Cliente', 'Q-PRINTING', 'Carrer B'],
+            ], ['Carrer A'], [(1003, '0023456789', 'Q-PRINTING')]),
+        ]
+        for nombre, filas, esperadas, omitidas in casos:
+            with self.subTest(caso=nombre):
+                self.values.reset_mock()
+                self.values.get.return_value.execute.return_value = {'values': filas}
+                self.assertEqual(self.manager.leer_direcciones_completas(), (esperadas, ['0012345678'], omitidas))
+                self.values.get.assert_called_once_with(spreadsheetId='test', range='Hoja 1!a2:e')
 
     def test_colores_de_precision_siguen_a_la_direccion(self):
         ruta = {'properties': {'title': 'Hoja 1', 'sheetId': 0}}

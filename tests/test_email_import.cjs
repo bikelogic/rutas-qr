@@ -1,0 +1,441 @@
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const vm = require('node:vm');
+
+const script = fs.readFileSync(path.join(__dirname, '../docs/importer/apps_script_email_import.js'), 'utf8');
+const firstDay = '2026-12-20T08:00:00Z';
+const nextMadridDay = '2026-12-20T23:10:00Z';
+const previousRows = Array.from({ length: 5 }, (_, i) => [`Anterior ${i + 1}`]);
+const workbook = [['HWB', 'Pcs', 'Customer', 'Instruction', 'Adress'], ['0000000123', 1, 'Cliente', '', 'Carrer A']];
+const secondWorkbook = [
+    ['Exportación'],
+    ['Otra', 'Address', ' CUSTOMER ', 'Instruction', 'PCS', ' hwb '],
+    [987, 'Carrer B', '=Cliente de prueba', 'Q-PRINTING', 2, '0000000456'],
+];
+const firstRow = workbook[1];
+const secondRow = ['0000000456', 2, '=Cliente de prueba', 'Q-PRINTING', 'Carrer B'];
+const invalidWorkbook = [['HWB', 'Pcs'], ['0000000789', 1]];
+const mail = (id, receivedAt, ...files) => ({ id, receivedAt, files });
+
+function fakeGoogle({ rows = previousRows, header = ['Codis de Barres', 'PCS', 'Customer', 'Q', 'Direccions'],
+    now = firstDay, messages = [], lostResponse = false, failAt, attachmentEncoding = 'bytes',
+    existingTriggers = [], existingSheets = [], existingEntries = [] } = {}) {
+    let activeTime = now;
+    let inbox = messages;
+    let storedRows = structuredClone(rows);
+    let gridRows = storedRows.length + 1;
+    let metadata = existingEntries.map(entry => ({
+        metadataKey: 'bikelogic_email_attachment', metadataValue: JSON.stringify(entry),
+    }));
+    let loseResponse = lostResponse;
+    const properties = new Map([
+        ['IMPORT_SPREADSHEET_ID', 'route-spreadsheet'],
+        ['IMPORT_GMAIL_LABEL', 'BikeLogic-Pruebas'],
+    ]);
+    const cache = new Map();
+    const batches = [];
+    const triggers = [...existingTriggers];
+    const otherSheets = structuredClone(existingSheets);
+    const statusRows = new Map();
+    let gmailChecks = 0;
+    const converted = new Map();
+    const deleted = [];
+    const log = [];
+    let conversionCount = 0;
+    const toGrid = values => values.map(row => ({ values: row.map(value => ({
+        formattedValue: String(value),
+        effectiveValue: typeof value === 'number' ? { numberValue: value } : undefined,
+    })) }));
+    const fakeLock = () => ({ tryLock: () => true, waitLock() {}, hasLock: () => true, releaseLock() {} });
+    const context = vm.createContext({
+        Date: class extends Date {
+            constructor(value = activeTime) { super(value); }
+        },
+        console: { log: value => log.push(value), warn: value => log.push(value) },
+        LockService: { getScriptLock: fakeLock, getUserLock: fakeLock },
+        ScriptApp: {
+            AuthMode: { FULL: 'FULL' },
+            EventType: { CLOCK: 'CLOCK' },
+            requireAllScopes(mode) { assert.equal(mode, 'FULL'); },
+            getProjectTriggers: () => triggers.map(trigger => ({
+                trigger,
+                getHandlerFunction: () => trigger.handler,
+                getEventType: () => 'CLOCK',
+            })),
+            deleteTrigger: ({ trigger }) => triggers.splice(triggers.indexOf(trigger), 1),
+            newTrigger: handler => ({
+                timeBased: () => ({ at: date => ({
+                    create() {
+                        assert.ok(date.getTime() > Date.parse(activeTime), 'la próxima revisión debe estar en el futuro');
+                        triggers.push({ handler, at: date.toISOString() });
+                    },
+                }) }),
+            }),
+        },
+        PropertiesService: { getScriptProperties: () => ({
+            getProperty: key => properties.get(key),
+            setProperty: (key, value) => properties.set(key, value),
+        }) },
+        CacheService: { getScriptCache: () => ({
+            get: key => cache.get(key), put: (key, value) => cache.set(key, value),
+        }) },
+        Utilities: {
+            formatDate(date, timeZone, format) {
+                const day = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(date);
+                const time = new Intl.DateTimeFormat('sv-SE', { timeZone, timeStyle: 'short' }).format(date);
+                if (format === 'yyyy-MM-dd HH mm') return `${day} ${time.replace(':', ' ')}`;
+                if (format === 'dd/MM/yyyy HH:mm') return `${day.split('-').reverse().join('/')} ${time}`;
+                return day;
+            },
+            parseDate(value, timeZone) {
+                assert.equal(timeZone, 'Europe/Madrid');
+                const [day, time = '00:00'] = value.split(' ');
+                return new Date(`${day}T${time}:00+01:00`);
+            },
+            newBlob: bytes => Buffer.from(bytes),
+            base64DecodeWebSafe(value) {
+                if (failAt === 'decode') throw new Error('Error de prueba');
+                assert.equal(value.length % 4, 0, 'la API puede omitir el relleno de Base64');
+                return Buffer.from(value, 'base64url');
+            },
+            base64EncodeWebSafe: value => value.toString('base64url'),
+            DigestAlgorithm: { SHA_256: 'sha256' },
+            computeDigest: (algorithm, bytes) => createHash(algorithm).update(Buffer.from(bytes)).digest(),
+        },
+        Gmail: { Users: {
+            Labels: { list: () => ({ labels: [{ id: 'label-id', name: 'BikeLogic-Pruebas' }] }) },
+            Messages: {
+                list(_user, { labelIds, pageToken, q, maxResults }) {
+                    assert.equal(labelIds[0], 'label-id');
+                    if (maxResults) return { messages: inbox.slice(0, maxResults) };
+                    assert.match(q, /^after:\d+$/);
+                    if (!pageToken) gmailChecks++;
+                    const cursor = Number(pageToken ?? 0);
+                    return {
+                        messages: inbox.slice(cursor, cursor + 1),
+                        nextPageToken: cursor + 1 < inbox.length ? String(cursor + 1) : undefined,
+                    };
+                },
+                get(_user, id) {
+                    const message = inbox.find(item => item.id === id);
+                    return {
+                        internalDate: String(Date.parse(message.receivedAt)),
+                        payload: { parts: message.files.map((_, index) => ({
+                            partId: String(index),
+                            filename: message.filename ?? `file-${index}.xlsx`,
+                            body: { attachmentId: String(index) },
+                        })) },
+                    };
+                },
+                Attachments: { get(_user, id, index) {
+                    if (failAt === 'gmail') throw new Error('Error de prueba');
+                    const file = inbox.find(item => item.id === id).files[Number(index)];
+                    const bytes = Buffer.from(JSON.stringify(file));
+                    const data = attachmentEncoding === 'base64url'
+                        ? bytes.toString('base64url')
+                        : Array.from(bytes, byte => byte > 127 ? byte - 256 : byte);
+                    return { data };
+                } },
+            },
+        } },
+        Drive: { Files: {
+            create(_metadata, bytes) {
+                if (failAt === 'drive') throw new Error('Error de prueba');
+                const id = `temporary-${++conversionCount}`;
+                converted.set(id, JSON.parse(bytes.toString()));
+                return { id };
+            },
+            remove(id) { deleted.push(id); converted.delete(id); },
+        } },
+        Sheets: { Spreadsheets: {
+            get(id) {
+                if (converted.has(id)) {
+                    if (failAt === 'sheets') throw new Error('Error de prueba');
+                    return { sheets: [{ data: [{ rowData: toGrid(converted.get(id)) }] }] };
+                }
+                assert.equal(id, 'route-spreadsheet');
+                return { sheets: [{ properties: {
+                    sheetId: 7, title: 'Hoja 1', gridProperties: { rowCount: gridRows },
+                }, developerMetadata: metadata }, ...otherSheets] };
+            },
+            Values: { get(id, range) {
+                assert.equal(id, 'route-spreadsheet');
+                assert.match(range, /^'Hoja 1'!A(?:1:E1|2:E)$/);
+                return { values: range.endsWith('E1') ? [header] : storedRows };
+            } },
+            batchUpdate(body, id) {
+                assert.equal(id, 'route-spreadsheet');
+                const requests = JSON.parse(JSON.stringify(body.requests));
+                for (const { addSheet, createDeveloperMetadata, updateCells } of requests) {
+                    if (addSheet) otherSheets.push({ properties: addSheet.properties, developerMetadata: [] });
+                    if (createDeveloperMetadata?.developerMetadata.metadataKey === 'bikelogic_email_import_status') {
+                        const marker = createDeveloperMetadata.developerMetadata;
+                        const sheet = otherSheets.find(item => item.properties.sheetId === marker.location.sheetId);
+                        sheet.developerMetadata.push(marker);
+                    }
+                    if (updateCells?.start) {
+                        assert.ok(otherSheets.some(item => item.properties.sheetId === updateCells.start.sheetId));
+                        statusRows.set(updateCells.start.sheetId,
+                            updateCells.rows.map(row => row.values.map(cell => cell.userEnteredValue.stringValue)));
+                    }
+                }
+                const routeUpdate = requests.find(item => item.updateCells?.range)?.updateCells;
+                if (!routeUpdate) return;
+                batches.push(requests);
+                const expansion = requests.find(item => item.appendDimension)?.appendDimension;
+                gridRows += expansion?.length ?? 0;
+                const replace = requests.some(item => item.deleteDeveloperMetadata);
+                const { range, rows: cells, fields } = routeUpdate;
+                const entry = requests.find(item => item.createDeveloperMetadata).createDeveloperMetadata.developerMetadata;
+                const start = range.startRowIndex - 1;
+                assert.equal(fields, 'userEnteredValue');
+                assert.equal(range.sheetId, 7);
+                assert.equal(range.startColumnIndex, 0);
+                assert.equal(range.endColumnIndex, 5);
+                assert.equal(range.endRowIndex, replace ? gridRows : range.startRowIndex + cells.length);
+                if (replace) {
+                    assert.equal(start, 0);
+                    storedRows = [];
+                    metadata = [];
+                }
+                for (const [i, row] of cells.entries()) {
+                    storedRows[start + i] = row.values.map(cell =>
+                        cell.userEnteredValue.stringValue ?? cell.userEnteredValue.numberValue);
+                }
+                metadata.push(entry);
+                if (loseResponse) {
+                    loseResponse = false;
+                    throw new Error('Respuesta perdida después de aplicar el lote');
+                }
+            },
+        } },
+    });
+    vm.runInContext(script, context);
+    return {
+        activate: () => context.activarImportacionAutomaticaBikeLogic(),
+        fireScheduled() {
+            const due = triggers.find(({ at }) => at && Date.parse(at) <= Date.parse(activeTime));
+            if (due) context[due.handler]({ triggerUid: 'mock-trigger' });
+        },
+        run: () => context.importarAdjuntosBikeLogic(),
+        checkAttachments: () => context.comprobarAdjuntosBikeLogic(),
+        changeInbox(time, newMessages) { activeTime = time; inbox = newMessages; },
+        state: () => ({
+            rows: storedRows, batches, triggers, log, metadata: metadata.map(item => JSON.parse(item.metadataValue)), deleted,
+            otherSheets, statusRows, gmailChecks,
+        }),
+    };
+}
+
+test('la activación migra el activador anterior, se puede repetir y conserva otros activadores', () => {
+    const otherTrigger = { handler: 'otroProceso', minutes: 5 };
+    const google = fakeGoogle({
+        existingTriggers: [
+            { handler: 'importarAdjuntosBikeLogic', minutes: 5 },
+            { handler: 'revisarImportacionProgramadaBikeLogic', minutes: 1 },
+            otherTrigger,
+        ],
+    });
+    google.activate();
+    google.activate();
+    assert.deepEqual(google.state().triggers, [
+        otherTrigger, { handler: 'revisarImportacionAgendadaBikeLogic', at: '2026-12-20T08:05:00.000Z' },
+    ]);
+    assert.equal(google.state().batches.length, 0);
+    assert.deepEqual([...google.state().statusRows.values()][0][0], ['Último lote importado', 'Todavía sin importaciones']);
+});
+
+test('la activación rechaza una hoja que no es la plantilla de rutas', () => {
+    const google = fakeGoogle({ header: ['Excesos'] });
+    assert.throws(() => google.activate(), /plantilla de rutas/);
+    assert.equal(google.state().triggers.length, 0);
+});
+
+test('la activación muestra el último lote anterior y conserva una pestaña homónima del usuario', () => {
+    const existing = { properties: { sheetId: 1, title: 'Importación Gmail' }, developerMetadata: [] };
+    const google = fakeGoogle({
+        existingSheets: [existing], existingEntries: [{ day: '2026-12-19', source: 'old/1', digest: 'digest' }],
+    });
+    google.activate();
+    const { otherSheets, statusRows } = google.state();
+    assert.deepEqual(otherSheets[0], existing);
+    assert.equal(otherSheets[1].properties.title, 'Importación Gmail 2');
+    assert.deepEqual(statusRows.get(otherSheets[1].properties.sheetId), [
+        ['Último lote importado', '2026-12-19'], ['Fecha y hora de importación', '—'], ['Último Excel', '—'],
+    ]);
+});
+
+test('el horario reduce las consultas después del primer Excel, incluye el cierre y se reinicia al día siguiente', () => {
+    const google = fakeGoogle({ now: '2026-12-20T08:55:00+01:00' });
+    google.activate();
+    const first = mail('first', '2026-12-20T09:46:00+01:00', workbook);
+    const second = mail('second', '2026-12-20T09:51:00+01:00', secondWorkbook);
+    for (const [time, inbox, checks, next] of [
+        ['20T08:59', [], 0, '20T09:00'],
+        ['20T09:00', [], 1, '20T09:05'],
+        ['20T09:04', [], 1, '20T09:05'],
+        ['20T09:05', [], 2, '20T09:10'],
+        ['20T09:45', [], 3, '20T09:46'],
+        ['20T09:46', [first], 4, '20T09:51'],
+        ['20T09:47', [first], 4, '20T09:51'],
+        ['20T09:50', [first], 4, '20T09:51'],
+        ['20T09:51', [first, second], 5, '20T09:56'],
+        ['20T10:30', [first, second], 6, '20T10:40'],
+        ['20T10:35', [first, second], 6, '20T10:40'],
+        ['20T10:40', [first, second], 7, '20T10:50'],
+        ['20T10:58', [first, second], 8, '20T11:00'],
+        ['20T11:00', [first, second], 9, '21T09:00'],
+        ['20T11:01', [first, second], 9, '21T09:00'],
+        ['21T09:45', [], 10, '21T09:46'],
+        ['21T09:46', [], 11, '21T09:47'],
+    ]) {
+        google.changeInbox(`2026-12-${time}:00+01:00`, inbox);
+        google.fireScheduled();
+        assert.equal(google.state().gmailChecks, checks, time);
+        assert.deepEqual(google.state().triggers, [
+            { handler: 'revisarImportacionAgendadaBikeLogic', at: new Date(`2026-12-${next}:00+01:00`).toISOString() },
+        ]);
+    }
+    assert.deepEqual(google.state().rows, [firstRow, secondRow]);
+    assert.deepEqual([...google.state().statusRows.values()][0], [
+        ['Último lote importado', '2026-12-20'],
+        ['Fecha y hora de importación', '20/12/2026 09:51'],
+        ['Último Excel', 'file-0.xlsx'],
+    ]);
+});
+
+test('una consulta con error conserva la próxima revisión programada', () => {
+    const received = '2026-12-20T09:45:00+01:00';
+    const first = mail('first', received, workbook);
+    const google = fakeGoogle({ now: '2026-12-20T09:44:00+01:00', messages: [first], lostResponse: true });
+    google.activate();
+    google.changeInbox(received, [first]);
+    assert.throws(() => google.fireScheduled(), /Respuesta perdida/);
+    assert.deepEqual(google.state().triggers, [
+        { handler: 'revisarImportacionAgendadaBikeLogic', at: '2026-12-20T08:46:00.000Z' },
+    ]);
+    google.changeInbox('2026-12-20T09:46:00+01:00', [first]);
+    google.fireScheduled();
+    assert.equal(google.state().batches.length, 1);
+    assert.deepEqual(google.state().triggers, [
+        { handler: 'revisarImportacionAgendadaBikeLogic', at: '2026-12-20T08:51:00.000Z' },
+    ]);
+});
+
+for (const scenario of [
+    {
+        name: 'reemplaza el lote anterior y añade cada Excel del mismo día en el orden de recepción',
+        messages: [
+            mail('resent', '2026-12-20T09:00:00Z', workbook),
+            mail('latest', '2026-12-20T08:30:00Z', secondWorkbook),
+            mail('first', firstDay, workbook, invalidWorkbook),
+        ],
+        expected: [firstRow, secondRow], batchCount: 2, conversions: 3,
+    },
+    {
+        name: 'un Excel sin cabecera completa conserva el lote anterior',
+        messages: [mail('malformed', firstDay, invalidWorkbook)],
+        expected: previousRows, batchCount: 0, conversions: 1,
+    },
+    {
+        name: 'la primera activación ignora correos de días anteriores',
+        messages: [mail('old', '2026-12-19T23:00:01+01:00', workbook)],
+        expected: previousRows, batchCount: 0, conversions: 0,
+    },
+    {
+        name: 'varios adjuntos de un mismo correo se acumulan aunque la hoja necesite más filas',
+        rows: [],
+        messages: [mail('multi', firstDay, workbook, secondWorkbook)],
+        expected: [firstRow, secondRow], batchCount: 2, conversions: 2,
+    },
+]) {
+    test(scenario.name, () => {
+        const google = fakeGoogle(scenario);
+        google.run();
+        google.run();
+        const { rows, batches, deleted } = google.state();
+        assert.deepEqual(rows, scenario.expected);
+        assert.equal(batches.length, scenario.batchCount);
+        assert.equal(deleted.length, scenario.conversions);
+    });
+}
+
+test('el día de Madrid reinicia el lote y vuelve a admitir un archivo idéntico', () => {
+    const original = mail('original', firstDay, workbook, secondWorkbook);
+    const google = fakeGoogle({ messages: [original] });
+    google.run();
+    google.changeInbox(nextMadridDay, [original, mail('new-day', nextMadridDay, workbook)]);
+    google.run();
+    google.run();
+    const { rows, metadata, batches } = google.state();
+    assert.deepEqual(rows, [firstRow]);
+    assert.equal(batches.length, 3);
+    assert.equal(metadata.length, 1);
+    assert.equal(metadata[0].day, '2026-12-21');
+});
+
+test('una respuesta perdida después de escribir no duplica filas al reintentar', () => {
+    const google = fakeGoogle({ messages: [mail('once', firstDay, workbook)], lostResponse: true });
+    assert.throws(() => google.run(), /Respuesta perdida/);
+    google.run();
+    const { rows, batches, metadata } = google.state();
+    assert.deepEqual(rows, [firstRow]);
+    assert.equal(batches.length, 1);
+    assert.equal(metadata.length, 1);
+});
+
+test('una hoja con otras cabeceras queda intacta', () => {
+    const google = fakeGoogle({ header: ['Excesos'], messages: [mail('first', firstDay, workbook)] });
+    assert.throws(() => google.run(), /plantilla de rutas/);
+    assert.deepEqual(google.state().rows, previousRows);
+    assert.equal(google.state().batches.length, 0);
+});
+
+test('comprueba un Excel de un correo antiguo sin publicarlo y lo importa si llega en un mensaje nuevo', () => {
+    const filename = 'FACILITY_OVERVIEW_DELIVERIES_HANDED_OVER_ES_BCNXSB_16122026.xlsx';
+    const old = { ...mail('old', '2026-12-16T08:00:00Z', workbook), filename };
+    const google = fakeGoogle({ messages: [old] });
+    google.run();
+    assert.match(google.state().log[0], /desde 2026-12-20.*0 adjuntos Excel/);
+    google.checkAttachments();
+    assert.deepEqual(google.state().rows, previousRows);
+    assert.equal(google.state().batches.length, 0);
+    assert.match(google.state().log.at(-2), /2026-12-16.*1 adjuntos Excel/);
+    assert.ok(google.state().log.at(-1).includes(`${filename}. Se pudieron leer 1 filas.`));
+
+    google.changeInbox(firstDay, [old, { ...mail('resent', firstDay, workbook), filename }]);
+    google.run();
+    assert.deepEqual(google.state().rows, [firstRow]);
+});
+
+for (const attachmentEncoding of ['bytes', 'base64url']) {
+    test(`comprueba e importa el mismo adjunto codificado como ${attachmentEncoding}`, () => {
+        const google = fakeGoogle({ attachmentEncoding, messages: [mail('first', firstDay, workbook)] });
+        google.checkAttachments();
+        assert.match(google.state().log.at(-1), /Se pudieron leer 1 filas/);
+        assert.equal(google.state().batches.length, 0);
+        google.run();
+        assert.deepEqual(google.state().rows, [firstRow]);
+    });
+}
+
+for (const [failAt, step] of [
+    ['gmail', 'Descarga del adjunto en Gmail'],
+    ['decode', 'Decodificación del adjunto de Gmail'],
+    ['drive', 'Conversión del Excel en Google Drive'],
+    ['sheets', 'Lectura del archivo convertido en Google Sheets'],
+]) {
+    test(`informa del paso que falla y conserva el lote anterior (${failAt})`, () => {
+        const attachmentEncoding = failAt === 'decode' ? 'base64url' : 'bytes';
+        const google = fakeGoogle({ failAt, attachmentEncoding, messages: [mail('first', firstDay, workbook)] });
+        google.run();
+        google.checkAttachments();
+        const { rows, batches, log } = google.state();
+        assert.deepEqual(rows, previousRows);
+        assert.equal(batches.length, 0);
+        assert.equal(log.filter(line => line.includes(`${step}. Error de prueba`)).length, 2);
+    });
+}
