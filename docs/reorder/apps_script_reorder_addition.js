@@ -27,6 +27,15 @@ function reorderRoutes(data) {
     const sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName(REORDER_SHEET_NAME);
     if (!sheet) return { ok: false, message: 'No s’ha trobat la pestanya Hoja 1.' };
     if (data?.action === 'loadReorder') return { ok: true, zones: readReorderZones_(sheet).zones };
+    if (data?.action === 'loadScanner') {
+      const lastRow = sheet.getLastRow();
+      if (!lastRow) return { ok: true, rows: [] };
+      const routeColumns = REORDER_ZONE_IDS.flatMap(zone => [REORDER_ZONE_COLS[zone] - 1, REORDER_ZONE_COLS[zone]]);
+      const scannerColumns = new Set([0, 1, 2, ...routeColumns]);
+      const rows = sheet.getRange(1, 1, lastRow, REORDER_ZONE_COLS.altres + 1).getDisplayValues()
+        .map(row => row.map((value, index) => scannerColumns.has(index) ? value : ''));
+      return { ok: true, rows };
+    }
 
     const base = normalizeReorderZones_(data?.base);
     const changes = normalizeReorderZones_(data?.zones);

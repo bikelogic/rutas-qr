@@ -352,6 +352,11 @@ button:active {
     font-weight: 600;
 }
 
+.history-address {
+    font-size: 0.85rem;
+    opacity: 0.8;
+}
+
 .status {
     text-align: center;
     padding: 12px;

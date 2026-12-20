@@ -16,7 +16,7 @@ function zones(address) {
 }
 
 function runServer({ current, base, changes, action = 'saveReorder', email = 'editor@example.test',
-                     allowed = 'editor@example.test', available = true, failedWrite = false }) {
+                     allowed = 'editor@example.test', available = true, failedWrite = false, scannerRows }) {
     const calls = [];
     const writes = [];
     const context = vm.createContext({
@@ -34,16 +34,21 @@ function runServer({ current, base, changes, action = 'saveReorder', email = 'ed
             }),
         },
         SpreadsheetApp: {
-            openById: () => {
+            openById: id => {
+                assert.equal(id, 'sheet-id');
                 calls.push('open');
                 return {
                     getSheetByName: () => ({
-                        getLastRow: () => 2,
+                        getLastRow: () => scannerRows?.length ?? 2,
                         getMaxRows: () => 2,
                         getSheetId: () => 3,
-                        getRange: () => ({
+                        getRange: (...range) => ({
                             getDisplayValues() {
                                 calls.push('read');
+                                if (action === 'loadScanner') {
+                                    assert.deepEqual(range, [1, 1, scannerRows.length, 17]);
+                                    return scannerRows;
+                                }
                                 return [Array(9).fill('').concat(current, '0012345678')];
                             },
                         }),
@@ -87,6 +92,18 @@ const serverCases = [
         ok: false, status: 'forbidden', calls: [] },
     { name: 'carga las rutas con un usuario autorizado', action: 'loadReorder',
         email: 'EDITOR@example.test', ok: true, calls: ['open', 'read'] },
+    { name: 'rechaza escanear rutas con una cuenta no autorizada', action: 'loadScanner',
+        email: 'otro@example.test', ok: false, status: 'forbidden', calls: [] },
+    { name: 'lee las columnas del escáner conservando la posición y el formato de los códigos', action: 'loadScanner',
+        ok: true, calls: ['open', 'read'], scannerRows: [
+            ['HWB', 'PCS', 'CUSTOMER', 'Instruction', '', '', '', '', '', '', '', '', '', '', '', 'Altres', 'Codis'],
+            ['0012345678', '2', 'Client', 'Detalle interno', '', '', '', '', '', '', '', '', '', '', '', 'Adreça, 4', '0012345678'],
+        ], expectedRows: [
+            ['HWB', 'PCS', 'CUSTOMER', '', '', '', '', '', '', '', '', '', '', '', '', 'Altres', 'Codis'],
+            ['0012345678', '2', 'Client', '', '', '', '', '', '', '', '', '', '', '', '', 'Adreça, 4', '0012345678'],
+        ] },
+    { name: 'el escáner admite una hoja sin rutas', action: 'loadScanner',
+        ok: true, calls: ['open'], scannerRows: [], expectedRows: [] },
 ];
 
 for (const scenario of serverCases) {
@@ -100,6 +117,7 @@ for (const scenario of serverCases) {
             assert.equal(response.zones.altres[0].code, '0012345678');
             assert.equal(response.zones.altres[0].origRow, 2);
         }
+        if (scenario.expectedRows) assert.deepEqual(JSON.parse(JSON.stringify(response.rows)), scenario.expectedRows);
         if (scenario.ok && writes.length) {
             const requests = writes[0].requests;
             assert.deepEqual(Array.from(requests, entry => entry.updateCells.range.startColumnIndex), [6, 9, 12, 15]);

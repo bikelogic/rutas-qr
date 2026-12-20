@@ -70,6 +70,8 @@ python main.py
 
 Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.
 
+La [guía de rutas privadas](docs/reorder/SETUP.md#5-cargar-rutas-privadas-desde-el-escáner) explica cómo conectar el escáner a la copia de rutas. La [guía de excesos privados](docs/scanner/EXCESS_SETUP.md) explica cómo probar el alta y el borrado en la copia de excesos.
+
 ### Deploy en GitHub Pages
 
 1. Sube el repositorio a GitHub

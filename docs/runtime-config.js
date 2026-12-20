@@ -1,12 +1,12 @@
 // Configuracion runtime para las webs de docs.
 // Mantener este archivo sin datos sensibles en repositorios publicos.
-// Rellena solo las URLs que uses.
+// Configura el client OAuth i els desplegaments.
 window.BIKELOGIC_CONFIG = {
-    // Escáner (index.html y scanner/app.js)
-    SHEET_CSV_URL: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSMUbPSH39x9bMdABa6O-S0up-GSRvZ7XmOJaxKhFgDhTYoLY-W4MIGuZyqWbLPQbZ7m6vB8VoHNLxq/pub?gid=0&single=true&output=csv',
-    EXCESOS_API_URL: 'https://script.google.com/macros/s/AKfycbzj8lnGkIDhABzlW3MSEcVSj88U-tUhZDQq8_eNPFG3Aklkmj0Rz4doeCqXZ1XgzmnK/exec',
+    // Escàner: altes i baixes dels excessos.
+    EXCESOS_GOOGLE_CLIENT_ID: '701946212632-oftoivjq52i2boq7qlsi1i90ma0spou4.apps.googleusercontent.com',
+    EXCESOS_SCRIPT_DEPLOYMENT_ID: 'AKfycbwVm-o_WYpxzq7h4PlrV8Z4ioJ540f4yYhP7q1kbssMpS7meQNLaRDWLyEa7gs77CwV8g',
 
-    // Editor de rutes: ID OAuth del client web i ID del desplegament executable d'Apps Script.
+    // Rutes: client OAuth i desplegament compartits per les dues webs.
     REORDER_GOOGLE_CLIENT_ID: '701946212632-oftoivjq52i2boq7qlsi1i90ma0spou4.apps.googleusercontent.com',
     REORDER_SCRIPT_DEPLOYMENT_ID: 'AKfycbzgP-Cp4BjG0ZDI5-M9qr10utroz31-ka22RHYY2OipZDmXbk1XqITaRqWAL3U_4Q2v1A',
 };
