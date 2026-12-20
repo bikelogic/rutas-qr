@@ -30,7 +30,7 @@ Total: 6/6 tests pasados
 ### Paso 3: Ejecutar el programa
 
 ```bash
-python main.py
+python src/main.py
 ```
 
 ## 📋 Requisitos Previos
@@ -79,7 +79,7 @@ PythonBike/
 
 ## 🎯 Uso Básico
 
-1. Ejecuta `python main.py`
+1. Ejecuta `python src/main.py` desde la raíz del proyecto
 2. Elige el método (1: TSP, 2: Línea)
 3. Confirma con 's'
 4. Espera a que termine el proceso

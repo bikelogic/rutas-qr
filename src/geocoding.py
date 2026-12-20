@@ -7,17 +7,25 @@ import requests
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from threading import Lock
 from config import GOOGLE_MAPS_API_KEY
 
 # Archivo de caché
-CACHE_FILE = 'geocoding_cache.json'
+CACHE_FILE = Path(__file__).resolve().parents[1] / 'data' / 'geocoding_cache.json'
 _cache_lock = Lock()
+
+_LEGACY_CACHE_PATHS = [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), 'geocoding_cache.json'),
+    os.path.join(os.environ.get('APPDATA', ''), 'BikeLogic', 'geocoding_cache.json'),
+    'geocoding_cache.json',
+]
 
 
 def load_cache():
     """
-    Carga el caché de geocodificaciones desde archivo.
+    Carga el caché de geocodificaciones desde el directorio data/ del proyecto.
+    Si es la primera vez, migra automaticamente datos de ubicaciones legacy.
     
     Returns:
         dict: Diccionario con direcciones ya geocodificadas
@@ -29,7 +37,24 @@ def load_cache():
         except Exception as e:
             print(f"  ⚠️ Error cargando caché: {e}")
             return {}
-    return {}
+    merged = {}
+    for legacy_path in _LEGACY_CACHE_PATHS:
+        if os.path.exists(legacy_path) and os.path.abspath(legacy_path) != os.path.abspath(CACHE_FILE):
+            try:
+                with open(legacy_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                before = len(merged)
+                merged.update(data)
+                added = len(merged) - before
+                if added:
+                    print(f"  ℹ️  Migradas {added} entradas del caché desde: {legacy_path}")
+            except Exception:
+                pass
+
+    if merged:
+        save_cache(merged)
+        print(f"  ✓ Caché migrado a: {CACHE_FILE} ({len(merged)} entradas)")
+    return merged
 
 
 def save_cache(cache):
