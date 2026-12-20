@@ -25,7 +25,7 @@ class TestColumnasResultados(unittest.TestCase):
             ),
         ]
         zonas = {'sin_zona': [((41.4, 2.0), 'Carrer C', ['0012345678'])]}
-        escrituras_altres = [('p2', [['Carrer C']]), ('q2', [['0012345678']])]
+        escrituras_altres = [('p2', [['Carrer C']], 'USER_ENTERED'), ('q2', [['0012345678']], 'RAW')]
 
         for nombre, no_encontradas, escrituras_errores in casos:
             with self.subTest(caso=nombre):
@@ -36,12 +36,13 @@ class TestColumnasResultados(unittest.TestCase):
 
                 rangos_limpios = [call.kwargs['range'] for call in self.values.clear.call_args_list]
                 escrituras = [
-                    (call.kwargs['range'], call.kwargs['body']['values'])
+                    (call.kwargs['range'], call.kwargs['body']['values'], call.kwargs['valueInputOption'])
                     for call in self.values.update.call_args_list
                 ]
                 self.assertIn('Hoja 1!q2:q1000', rangos_limpios)
                 self.assertIn('Hoja 1!r2:r', rangos_limpios)
-                self.assertEqual(escrituras, escrituras_altres + escrituras_errores)
+                errores = [(rango, valores, 'USER_ENTERED') for rango, valores in escrituras_errores]
+                self.assertEqual(escrituras, escrituras_altres + errores)
                 self.values.get.assert_not_called()
 
 

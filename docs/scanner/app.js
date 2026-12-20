@@ -76,162 +76,92 @@ async function loadSheetData() {
     }
 }
 
+// Columnas H, K, N y Q. La dirección está en la columna anterior.
+const ROUTE_ZONES = [
+    { codeColumn: 7, name: 'Fàbriques', color: '#6366f1' },
+    { codeColumn: 10, name: 'Centre', color: '#f59e0b' },
+    { codeColumn: 13, name: 'Mirasol', color: '#10b981' },
+    { codeColumn: 16, name: 'Altres', color: '#ef4444' },
+];
+
+function findRoutePositions(barcode) {
+    const positions = [];
+    // La primera fila es la cabecera. La fila 2 corresponde a la posición 1.
+    for (let position = 1; position < sheetData.length; position++) {
+        const row = sheetData[position];
+        for (const zone of ROUTE_ZONES) {
+            const cell = row[zone.codeColumn];
+            if (typeof cell === 'string' && cell.split(',').some(code => code.trim() === barcode)) {
+                positions.push({
+                    position,
+                    zone,
+                    address: row[zone.codeColumn - 1]?.trim() || 'Dirección no disponible',
+                });
+            }
+        }
+    }
+    return positions;
+}
+
 function searchInSheet(barcode) {
     if (!sheetData) return false;
+    const code = barcode.trim();
+    const positions = /^\d{10}$/.test(code) ? findRoutePositions(code) : [];
     const scannedCodeEl = document.getElementById('scannedCode');
     const rowNumEl = document.getElementById('rowNum');
     const colNumEl = document.getElementById('colNum');
     const cellContentEl = document.getElementById('cellContent');
     const statusEl = document.getElementById('status');
-    
-    scannedCodeEl.textContent = barcode;
-    scannedCodeEl.className = 'value searching';
-    
-    // Normalizar el código de barras (quitar espacios, convertir a string)
-    const normalizedBarcode = barcode.toString().trim().toLowerCase();
-    
-    // Columnas de códigos de barras: H=7, K=10, N=13, Q=16 (índices 0-based)
-    const columnasCodigos = [7, 10, 13, 16]; // H, K, N, Q
-    // Columnas de direcciones: G=6, J=9, M=12, P=15
-    const columnasDirecciones = {
-        7: 6,   // H (códigos Indust) -> G (direcciones Indust)
-        10: 9,   // K (códigos Centre) -> J (direcciones Centre)
-        13: 12, // N (códigos Mirasol) -> M (direcciones Mirasol)
-        16: 15  // Q (códigos sin_zona) -> P (direcciones sin_zona)
-    };
-    const coloresColumnas = {
-        7: '#6366f1',   // H = Índigo (Indust/Fàbriques)
-        10: '#f59e0b',   // K = Ámbar (Centre)
-        13: '#10b981',  // N = Verde (Mirasol)
-        16: '#ef4444'   // Q = Rojo (sin_zona/Altres)
-    };
-    const nombresZonas = {
-        7: 'Fàbriques',
-        10: 'Centre',
-        13: 'Mirasol',
-        16: 'Altres'
-    };
-    
-    // Buscar solo en las columnas de códigos de barras (H, K, N, Q)
-    for (let rowIndex = 0; rowIndex < sheetData.length; rowIndex++) {
-        const row = sheetData[rowIndex];
-        
-        for (const colIndex of columnasCodigos) {
-            if (colIndex >= row.length) continue;
-            
-            const cellValue = row[colIndex].toString().trim();
-            if (!cellValue) continue;
-            
-            const normalizedCell = cellValue.toLowerCase();
-            
-            // Múltiples estrategias de búsqueda (el código puede estar separado por comas)
-            const codigos = normalizedCell.split(',').map(c => c.trim());
-            const encontrado = codigos.some(codigo => {
-                const exactMatch = codigo === normalizedBarcode;
-                const codigoContainsBarcode = codigo.includes(normalizedBarcode);
-                const barcodeContainsCodigo = normalizedBarcode.includes(codigo) && codigo.length > 3;
-                const numericMatch = parseInt(normalizedBarcode) === parseInt(codigo) && !isNaN(parseInt(normalizedBarcode));
-                return exactMatch || codigoContainsBarcode || barcodeContainsCodigo || numericMatch;
-            });
-            
-            if (encontrado) {
-                // ¡Encontrado! - Mostrar número de fila -1 (porque la fila 1 es cabecera)
-                const displayRow = rowIndex; // rowIndex ya es 0-based, la fila 2 del sheet es rowIndex 1
-                const displayCol = getColumnLetter(colIndex + 1);
-                const color = coloresColumnas[colIndex];
-                const zona = nombresZonas[colIndex];
-                
-                // Obtener la dirección de la columna correspondiente
-                const colDireccion = columnasDirecciones[colIndex];
-                const direccion = row[colDireccion] ? row[colDireccion].toString().trim() : 'Dirección no disponible';
-                
-                // Mostrar el número de fila con el color correspondiente
-                rowNumEl.textContent = displayRow;
-                rowNumEl.style.color = color;
-                colNumEl.textContent = zona;
-                colNumEl.style.color = color;
-                scannedCodeEl.className = 'value found';
-                scannedCodeEl.style.color = color;
-                
-                const zoneLabel = document.createElement('strong');
-                zoneLabel.textContent = zona;
-                const address = document.createElement('div');
-                address.className = 'address-info';
-                address.textContent = '📍 ' + direccion;
-                cellContentEl.replaceChildren('✅ ', zoneLabel, ` - Posición ${displayRow}`, address);
-                cellContentEl.style.display = 'block';
-                cellContentEl.style.color = color;
-                
-                statusEl.textContent = `✅ ${zona} - Posición ${displayRow}`;
-                statusEl.className = 'status success';
-                statusEl.style.color = color;
-                
-                // Añadir al historial con la dirección
-                addToHistory(barcode, displayRow, zona, color, direccion);
-                
-                // Vibrar para feedback (patrón de éxito)
-                if (navigator.vibrate) {
-                    navigator.vibrate([100, 50, 100, 50, 200]);
-                }
-                
-                // Bloquear nuevos escaneos por 3 segundos para que se vea el resultado
-                isShowingResult = true;
-                setTimeout(() => {
-                    isShowingResult = false;
-                    if (!sheetData) return;
-                    statusEl.textContent = '🔍 Escaneando... Apunta al código de barras';
-                    statusEl.className = 'status success';
-                    statusEl.style.color = '';
-                }, 3000);
-                
-                return true;
-            }
-        }
-    }
-    
-    rowNumEl.textContent = '-';
-    rowNumEl.style.color = '';
-    colNumEl.textContent = '-';
-    colNumEl.style.color = '';
-    scannedCodeEl.className = 'value not-found';
-    scannedCodeEl.style.color = '';
-    const details = document.createElement('small');
-    details.textContent = `Datos cargados: ${sheetData.length} filas`;
-    cellContentEl.replaceChildren(`❌ Código "${barcode}" no encontrado`, document.createElement('br'), details);
+
+    const found = positions.length === 1;
+    scannedCodeEl.textContent = code;
     cellContentEl.style.display = 'block';
-    cellContentEl.style.color = '';
-    
-    statusEl.textContent = `❌ Código no encontrado`;
-    statusEl.className = 'status error';
-    statusEl.style.color = '';
-    
-    // NO agregar al historial cuando no se encuentra
-    
-    // Vibrar para feedback (patrón de error)
-    if (navigator.vibrate) {
-        navigator.vibrate([200, 100, 200]);
+    const color = found ? positions[0].zone.color : '';
+    for (const element of [rowNumEl, colNumEl, scannedCodeEl, cellContentEl, statusEl]) {
+        element.style.color = color;
     }
-    
-    // Bloquear nuevos escaneos por 3 segundos
+    if (found) {
+        const [{ position, zone, address }] = positions;
+        rowNumEl.textContent = position;
+        colNumEl.textContent = zone.name;
+        scannedCodeEl.className = 'value found';
+        const zoneLabel = document.createElement('strong');
+        zoneLabel.textContent = zone.name;
+        const addressLabel = document.createElement('div');
+        addressLabel.className = 'address-info';
+        addressLabel.textContent = '📍 ' + address;
+        cellContentEl.replaceChildren('✅ ', zoneLabel, ` - Posición ${position}`, addressLabel);
+        statusEl.textContent = `✅ ${zone.name} - Posición ${position}`;
+        statusEl.className = 'status success';
+        addToHistory(code, position, zone.name, zone.color, address);
+        navigator.vibrate?.([100, 50, 100, 50, 200]);
+    } else {
+        rowNumEl.textContent = '-';
+        colNumEl.textContent = '-';
+        scannedCodeEl.className = 'value not-found';
+        const details = document.createElement('small');
+        if (positions.length > 1) {
+            statusEl.textContent = '⚠️ Código en varias posiciones';
+            details.textContent = positions.map(({ zone, position }) => `${zone.name} - Posición ${position}`).join(', ');
+        } else {
+            statusEl.textContent = '❌ Código no encontrado';
+            details.textContent = `Datos cargados: ${sheetData.length} filas`;
+        }
+        cellContentEl.replaceChildren(statusEl.textContent, document.createElement('br'), details);
+        statusEl.className = 'status error';
+        navigator.vibrate?.([200, 100, 200]);
+    }
+
+    // Bloquear nuevos escaneos por 3 segundos para que se vea el resultado
     isShowingResult = true;
     setTimeout(() => {
         isShowingResult = false;
-        if (!sheetData) return;
+        if (!sheetData || !isScanning) return;
         statusEl.textContent = '🔍 Escaneando... Apunta al código de barras';
         statusEl.className = 'status success';
+        statusEl.style.color = '';
     }, 3000);
-    
-    return false;
-}
-
-function getColumnLetter(colNum) {
-    let letter = '';
-    while (colNum > 0) {
-        const remainder = (colNum - 1) % 26;
-        letter = String.fromCharCode(65 + remainder) + letter;
-        colNum = Math.floor((colNum - 1) / 26);
-    }
-    return letter;
+    return found;
 }
 
 function addToHistory(code, row, zona, color = '#00ff88', direccion = '') {
@@ -348,8 +278,7 @@ function onScanSuccess(decodedText, decodedResult) {
     // Evitar escaneos mientras se muestra el resultado
     if (isShowingResult || !sheetData) return;
     
-    // Limpiar código
-    const cleanCode = decodedText.replace(/[^0-9A-Za-z]/g, '');
+    const cleanCode = decodedText.trim();
     
     // Solo aceptar códigos de exactamente 10 dígitos numéricos
     const is10Digits = /^\d{10}$/.test(cleanCode);

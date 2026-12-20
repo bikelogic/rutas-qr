@@ -44,13 +44,14 @@ class SheetsManager:
         # Aplanar lista si es necesario
         return [item[0] for item in values if item]
     
-    def escribir_columna(self, rango, datos):
+    def escribir_columna(self, rango, datos, value_input_option='USER_ENTERED'):
         """
         Escribe valores en una columna del spreadsheet.
         
         Args:
             rango (str): Rango inicial en formato 'Hoja!A1' o 'A1'
             datos (list): Lista de valores a escribir
+            value_input_option (str): Cómo interpreta Sheets los valores escritos.
             
         Returns:
             dict: Resultado de la operación
@@ -62,7 +63,7 @@ class SheetsManager:
         result = self.sheet.values().update(
             spreadsheetId=self.spreadsheet_id,
             range=rango,
-            valueInputOption='USER_ENTERED',
+            valueInputOption=value_input_option,
             body={'values': datos}
         ).execute()
         
@@ -178,7 +179,7 @@ class SheetsManager:
                     # Escribir direcciones
                     result_dir = self.escribir_columna(col_dir, direcciones)
                     # Escribir códigos de barras
-                    result_cod = self.escribir_columna(col_codigos, codigos)
+                    result_cod = self.escribir_columna(col_codigos, codigos, value_input_option='RAW')
                     
                     resultados[zona_name] = {'direcciones': result_dir, 'codigos': result_cod}
                     print(f"  ✓ Zona {zona_name}: {len(direcciones)} direcciones en {col_dir}, códigos en {col_codigos}")
