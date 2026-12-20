@@ -140,8 +140,8 @@ class TestGeocodingCache(unittest.TestCase):
                 new_addresses = ['Caducada', 'Sin resultado'] + [f'Nueva {n}' for n in range(extra)]
                 addresses = ['Reciente', 'Reciente', *new_addresses]
 
-                def fake_geocode(address, _api_key):
-                    return None if address == 'Sin resultado' else (41.5, 2.0)
+                def fake_geocode(address, _api_key, *, incluir_precision=False):
+                    return None if address == 'Sin resultado' else ((41.5, 2.0), {})
 
                 with patch.object(geocoding, 'geocode_with_google_maps', side_effect=fake_geocode) as request:
                     _, missing = geocoding.geocode_and_store(addresses, delay=0, use_parallel=parallel)
@@ -151,3 +151,32 @@ class TestGeocodingCache(unittest.TestCase):
                 persisted = geocoding.load_cache()
                 self.assertEqual(persisted['Caducada'], entry(coords=(41.5, 2.0)))
                 self.assertNotIn('Sin resultado', persisted)
+
+    def test_conserva_la_precision_y_puede_reutilizar_la_cache_antigua(self):
+        old_coords = (41.4, 2.0)
+        new_coords = (41.5, 2.0)
+        legacy_coords = (41.6, 2.0)
+        self.file.write_text(json.dumps({
+            'Antigua': entry(coords=old_coords),
+            'Aviso anterior': {**entry(coords=legacy_coords), 'dudosa': True},
+        }), encoding='utf-8')
+        precise = {'location_type': 'ROOFTOP'}
+        uncertain = {'location_type': 'RANGE_INTERPOLATED', 'partial_match': True}
+        responses = [(new_coords, precise), (new_coords, uncertain)]
+        for addresses in [('Antigua', 'Aviso anterior', 'Precisa', 'Dudosa'),
+                          ('Dudosa', 'Precisa', 'Aviso anterior', 'Antigua')]:
+            with self.subTest(orden=addresses):
+                precision = {}
+                with patch.object(geocoding, 'geocode_with_google_maps', side_effect=responses) as request:
+                    _, missing = geocoding.geocode_and_store(addresses, delay=0, precision_por_punto=precision)
+
+                self.assertEqual(missing, [])
+                self.assertEqual(precision, {old_coords: None, new_coords: True, legacy_coords: True})
+                if addresses[0] == 'Antigua':
+                    self.assertEqual(request.call_count, 2)
+                else:
+                    request.assert_not_called()
+                cache = geocoding.load_cache()
+                self.assertEqual(cache['Precisa'], {**entry(coords=new_coords), **precise})
+                self.assertEqual(cache['Dudosa'], {**entry(coords=new_coords), **uncertain})
+                self.assertEqual(cache['Aviso anterior'], {**entry(coords=legacy_coords), 'dudosa': True})

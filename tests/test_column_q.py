@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from sheets_manager import SheetsManager
+from sheets_manager import QUALITY_MARKER, QUALITY_SHEET_NAME, SheetsManager
 
 
 class TestColumnasResultados(unittest.TestCase):
@@ -44,6 +44,56 @@ class TestColumnasResultados(unittest.TestCase):
                 errores = [(rango, valores, 'USER_ENTERED') for rango, valores in escrituras_errores]
                 self.assertEqual(escrituras, escrituras_altres + errores)
                 self.values.get.assert_not_called()
+
+    def test_colores_de_precision_siguen_a_la_direccion(self):
+        ruta = {'properties': {'title': 'Hoja 1', 'sheetId': 0}}
+        pendiente = {'Carrer aprox. 1': True, 'Carrer antic 2': None, 'Carrer precís 3': False}
+        casos = [
+            ('crea pestaña auxiliar sin tocar una homónima del usuario', [ruta, {
+                'properties': {'title': QUALITY_SHEET_NAME, 'sheetId': 1},
+            }], 2, QUALITY_SHEET_NAME + ' 2', True, []),
+            ('reutiliza pestaña auxiliar y reemplaza solo nuestras reglas', [
+                {**ruta, 'conditionalFormats': [
+                    {'booleanRule': {'condition': {'values': [{'userEnteredValue': '=G2="Manual"'}]}}},
+                    {'booleanRule': {'condition': {'values': [{'userEnteredValue': f'=N("{QUALITY_MARKER}")=0'}]}}},
+                ]},
+                {'properties': {'title': QUALITY_SHEET_NAME, 'sheetId': 7, 'gridProperties': {'rowCount': 20}},
+                 'developerMetadata': [{'metadataKey': QUALITY_MARKER}]},
+            ], 7, QUALITY_SHEET_NAME, False, [1]),
+        ]
+        for nombre, sheets, auxiliar_id, titulo, crear, borrar in casos:
+            with self.subTest(caso=nombre):
+                self.manager.sheet.get.return_value.execute.return_value = {'sheets': sheets}
+                self.manager.marcar_precision_coordenadas(pendiente)
+                requests = self.manager.sheet.batchUpdate.call_args.kwargs['body']['requests']
+
+                creations = [request['addSheet']['properties'] for request in requests if 'addSheet' in request]
+                self.assertEqual(len(creations), int(crear))
+                if crear:
+                    self.assertTrue(creations[0]['hidden'])
+                    self.assertEqual(creations[0]['title'], titulo)
+                    self.assertEqual(creations[0]['sheetId'], auxiliar_id)
+                self.assertEqual([request['deleteConditionalFormatRule']['index'] for request in requests
+                                  if 'deleteConditionalFormatRule' in request], borrar)
+                update = next(request['updateCells'] for request in requests if 'updateCells' in request)
+                self.assertEqual(update['range']['sheetId'], auxiliar_id)
+                self.assertEqual(update['fields'], 'userEnteredValue')
+                self.assertEqual(update['rows'][1]['values'], [
+                    {'userEnteredValue': {'stringValue': 'Carrer aprox. 1'}},
+                    {'userEnteredValue': {'stringValue': 'Carrer antic 2'}},
+                ])
+
+                rules = [request['addConditionalFormatRule']['rule'] for request in requests
+                         if 'addConditionalFormatRule' in request]
+                self.assertEqual([rule['ranges'][0]['startColumnIndex'] for rule in rules], [6, 9, 12, 15] * 2)
+                for rule, column, quality_column in zip(rules, 'GJMPGJMP', 'AAAABBBB'):
+                    region = rule['ranges'][0]
+                    self.assertEqual(region['sheetId'], 0)
+                    self.assertEqual(region['startRowIndex'], 1)
+                    formula = rule['booleanRule']['condition']['values'][0]['userEnteredValue']
+                    self.assertIn(f'TRIM({column}2)', formula)
+                    self.assertIn(f"'{titulo}'!${quality_column}$2:${quality_column}$2", formula)
+                self.assertNotEqual(rules[0]['booleanRule']['format'], rules[-1]['booleanRule']['format'])
 
 
 if __name__ == '__main__':

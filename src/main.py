@@ -25,9 +25,11 @@ def procesar_rutas(diagnostico=False):
 
     print('[2/4] Limpiando direcciones y consultando coordenadas…')
     direcciones = procesar_direcciones_con_modelo(direcciones_raw, mostrar_comparativa=diagnostico)
+    precision_por_punto = {}
     try:
         puntos, sin_resultado = geocode_and_store_fast(
             direcciones, GOOGLE_MAPS_API_KEY, max_workers=10, codigos_barras=codigos_barras,
+            precision_por_punto=precision_por_punto,
         )
     except GeocodingError as error:
         print(f'Error de geocodificación: {error} Se conservan las rutas anteriores.', file=sys.stderr)
@@ -50,6 +52,15 @@ def procesar_rutas(diagnostico=False):
     paradas = sum(len(items) for items in zonas_ordenadas.values())
     zonas = ', '.join(f'{zona}: {len(items)}' for zona, items in zonas_ordenadas.items())
     print(f'Lote publicado. {paradas} paradas ({zonas}) y {len(sin_resultado)} direcciones sin resultado en R.')
+    precision_por_direccion = {address: precision_por_punto.get(coords) for coords, address, _ in puntos}
+    try:
+        sheets_manager.marcar_precision_coordenadas(precision_por_direccion)
+    except HttpError as error:
+        print(f'Las rutas se publicaron, pero Google Sheets no pudo aplicar los colores (HTTP {error.resp.status}).', file=sys.stderr)
+        return 1
+    dudosas = sum(value is True for value in precision_por_direccion.values())
+    desconocidas = sum(value is None for value in precision_por_direccion.values())
+    print(f'Precisión: {dudosas} direcciones dudosas en amarillo y {desconocidas} sin precisión registrada en gris.')
     return 0
 
 

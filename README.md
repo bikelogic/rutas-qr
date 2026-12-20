@@ -68,6 +68,10 @@ python main.py
 
 La salida habitual resume el lote. Para revisar cómo se han limpiado las direcciones, ejecuta `python main.py --diagnostico` en una consola privada. Si Google Maps falla o deniega las consultas, el programa conserva las rutas anteriores. Las direcciones para las que Google confirma que no hay resultado se escriben en la columna R.
 
+En `Hoja 1`, el nombre de la calle aparece en amarillo si Google devuelve una coincidencia parcial o una coordenada estimada. El gris indica que falta información sobre la precisión, como en la caché antigua. Estas paradas siguen en la ruta. El formato sigue a la dirección al reordenar y se actualiza al publicar un lote nuevo.
+
+La caché conserva `location_type` y `partial_match` cuando Google los devuelve. Las entradas anteriores con `dudosa` siguen manteniendo su aviso y se completan con los datos de Google cuando se renuevan.
+
 ## 📱 Escáner de Códigos de Barras
 
 Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.

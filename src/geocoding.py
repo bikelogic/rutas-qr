@@ -163,9 +163,19 @@ def get_from_cache(address, cache):
     return None
 
 
-def add_to_cache(address, coords, updates, fetched_at):
-    """Registra las coordenadas con la fecha de consulta."""
-    updates[address] = {'coords': list(coords), 'fetched_at': fetched_at}
+def add_to_cache(address, coords, updates, fetched_at, precision):
+    """Registra las coordenadas con la fecha y las señales de precisión de Google."""
+    updates[address] = {'coords': list(coords), 'fetched_at': fetched_at, **precision}
+
+
+def _es_dudosa(precision):
+    location_type = precision.get('location_type')
+    if precision.get('partial_match') is True or location_type in ('RANGE_INTERPOLATED', 'GEOMETRIC_CENTER', 'APPROXIMATE'):
+        return True
+    if location_type == 'ROOFTOP':
+        return False
+    anterior = precision.get('dudosa')
+    return anterior if isinstance(anterior, bool) else None
 
 
 def _request_coordinates(address, api_key):
@@ -212,27 +222,37 @@ def _request_coordinates(address, api_key):
         raise GeocodingError('Google Maps devolvió un estado inesperado.')
 
     try:
-        location = data['results'][0]['geometry']['location']
-        coords = (location['lat'], location['lng'])
+        result = data['results'][0]
+        geometry = result['geometry']
+        coords = (geometry['location']['lat'], geometry['location']['lng'])
     except (KeyError, IndexError, TypeError):
         raise _RetryableGeocodingError('Google Maps devolvió un resultado sin coordenadas válidas.') from None
     if not _valid_coordinates(coords):
         raise _RetryableGeocodingError('Google Maps devolvió un resultado sin coordenadas válidas.')
-    return coords
+    precision = {}
+    location_type = geometry.get('location_type')
+    if isinstance(location_type, str):
+        precision['location_type'] = location_type
+    partial_match = result.get('partial_match')
+    if isinstance(partial_match, bool):
+        precision['partial_match'] = partial_match
+    return coords, precision
 
 
-def geocode_with_google_maps(address, google_maps_api_key=GOOGLE_MAPS_API_KEY):
+def geocode_with_google_maps(address, google_maps_api_key=GOOGLE_MAPS_API_KEY, *, incluir_precision=False):
     """Devuelve las coordenadas, o None cuando Google confirma que no hay resultados."""
     for delay in (*GEOCODING_RETRY_DELAYS, None):
         try:
-            return _request_coordinates(address, google_maps_api_key)
+            result = _request_coordinates(address, google_maps_api_key)
+            return result if incluir_precision or result is None else result[0]
         except _RetryableGeocodingError as error:
             if delay is None:
                 raise GeocodingError(f'{error} Se agotaron los reintentos de la consulta.') from None
             time.sleep(delay)
 
 
-def geocode_and_store(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, delay=0.3, use_cache=True, use_parallel=False, max_workers=5, codigos_barras=None):
+def geocode_and_store(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, delay=0.3, use_cache=True,
+                      use_parallel=False, max_workers=5, codigos_barras=None, precision_por_punto=None):
     """Agrupa los códigos por coordenada y separa las direcciones sin resultado."""
     geocoded_addresses_dict = {}
     not_found_addresses = []
@@ -251,7 +271,8 @@ def geocode_and_store(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, delay=
         if cached_coords is None:
             addresses_to_geocode.append(address)
         else:
-            _add_delivery_point(geocoded_addresses_dict, cached_coords, address, codes_for_address)
+            dudosa = _es_dudosa(cache[address])
+            _add_delivery_point(geocoded_addresses_dict, cached_coords, address, codes_for_address, dudosa)
 
     cache_hits = len(address_to_codigos) - len(addresses_to_geocode)
     if use_cache:
@@ -263,13 +284,13 @@ def geocode_and_store(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, delay=
         results = _geocode_sequential(addresses_to_geocode, google_maps_api_key, delay)
 
     try:
-        for address, coords, fetched_at in results:
+        for address, coords, precision, fetched_at in results:
             if coords is None:
                 not_found_addresses.append([address])
                 continue
-            _add_delivery_point(geocoded_addresses_dict, coords, address, address_to_codigos[address])
+            _add_delivery_point(geocoded_addresses_dict, coords, address, address_to_codigos[address], _es_dudosa(precision))
             if use_cache:
-                add_to_cache(address, coords, updates, fetched_at)
+                add_to_cache(address, coords, updates, fetched_at, precision)
     finally:
         if updates:
             save_cache(updates)
@@ -278,34 +299,40 @@ def geocode_and_store(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, delay=
         (coords, data['address'], data['codigos'])
         for coords, data in geocoded_addresses_dict.items()
     ]
+    if precision_por_punto is not None:
+        precision_por_punto.update({coords: data['dudosa'] for coords, data in geocoded_addresses_dict.items()})
     return geocoded_addresses, not_found_addresses
 
 
-def _add_delivery_point(points, coords, address, codes):
-    point = points.setdefault(coords, {'address': address, 'codigos': []})
+def _add_delivery_point(points, coords, address, codes, dudosa):
+    point = points.setdefault(coords, {'address': address, 'codigos': [], 'dudosa': dudosa})
+    # Una señal dudosa prevalece cuando se agrupan varias direcciones en una parada.
+    if dudosa is True or (dudosa is None and point['dudosa'] is False):
+        point['dudosa'] = dudosa
     for code in codes:
         if code not in point['codigos']:
             point['codigos'].append(code)
 
 
+def _geocode_single(address, api_key):
+    result = geocode_with_google_maps(address, api_key, incluir_precision=True)
+    coords, precision = result if result is not None else (None, {})
+    return address, coords, precision, time.time()
+
+
 def _geocode_sequential(addresses, api_key, delay):
     for address in addresses:
-        coords = geocode_with_google_maps(address, api_key)
-        yield address, coords, time.time()
+        yield _geocode_single(address, api_key)
         if delay > 0:
             time.sleep(delay)
 
 
 def _geocode_parallel(addresses, api_key, max_workers, delay):
     """Consulta lotes limitados y guarda los resultados ya obtenidos antes de propagar un fallo."""
-    def geocode_single(address):
-        coords = geocode_with_google_maps(address, api_key)
-        return address, coords, time.time()
-
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         for start in range(0, len(addresses), max_workers):
             batch = addresses[start:start + max_workers]
-            futures = [executor.submit(geocode_single, address) for address in batch]
+            futures = [executor.submit(_geocode_single, address, api_key) for address in batch]
             failure = None
             for future in as_completed(futures):
                 try:
@@ -322,7 +349,8 @@ def _geocode_parallel(addresses, api_key, max_workers, delay):
                 time.sleep(delay)
 
 
-def geocode_and_store_fast(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, max_workers=10, codigos_barras=None):
+def geocode_and_store_fast(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, max_workers=10,
+                           codigos_barras=None, precision_por_punto=None):
     """
     Versión rápida de geocodificación con caché y paralelización habilitados.
     Recomendado para grandes volúmenes de direcciones.
@@ -332,6 +360,7 @@ def geocode_and_store_fast(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, m
         google_maps_api_key (str): API key de Google Maps
         max_workers (int): Número de hilos paralelos (default: 10)
         codigos_barras (list): Lista de códigos de barras asociados a cada dirección
+        precision_por_punto (dict): Recibe por coordenada True si es dudosa, False si es precisa o None si se desconoce.
         
     Returns:
         tuple: (geocoded_addresses, not_found_addresses)
@@ -345,7 +374,8 @@ def geocode_and_store_fast(addresses, google_maps_api_key=GOOGLE_MAPS_API_KEY, m
         use_cache=True,
         use_parallel=True,
         max_workers=max_workers,
-        codigos_barras=codigos_barras
+        codigos_barras=codigos_barras,
+        precision_por_punto=precision_por_punto,
     )
 
 

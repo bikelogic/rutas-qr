@@ -60,13 +60,42 @@ class TestGoogleGeocoding(unittest.TestCase):
                 self.assertTrue(all(call.kwargs['timeout'] == (3, 10) for call in get.call_args_list))
                 self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2][:len(responses) - 1])
 
+    def test_interpreta_las_senales_de_precision_de_google(self):
+        cases = [
+            ('ROOFTOP', False, False),
+            ('ROOFTOP', True, True),
+            ('RANGE_INTERPOLATED', False, True),
+            ('GEOMETRIC_CENTER', False, True),
+            ('APPROXIMATE', False, True),
+            (None, True, True),
+            (None, False, None),
+        ]
+        for location_type, partial, expected in cases:
+            with self.subTest(location_type=location_type, partial=partial):
+                result = {
+                    'geometry': {'location': {'lat': 41.4, 'lng': 2.0}},
+                    'partial_match': partial,
+                }
+                if location_type is not None:
+                    result['geometry']['location_type'] = location_type
+                with patch.object(geocoding.requests, 'get', return_value=response({'status': 'OK', 'results': [result]})):
+                    coords, precision = geocoding.geocode_with_google_maps(
+                        PRIVATE_ADDRESS, API_KEY, incluir_precision=True,
+                    )
+                self.assertEqual(coords, COORDS)
+                fields = {'partial_match': partial}
+                if location_type is not None:
+                    fields['location_type'] = location_type
+                self.assertEqual(precision, fields)
+                self.assertIs(geocoding._es_dudosa(precision), expected)
+
     def test_un_fallo_detiene_los_grupos_pendientes_y_conserva_los_aciertos(self):
         for parallel in (False, True):
             with self.subTest(parallel=parallel), TemporaryDirectory() as directory:
-                def geocode(address, _api_key):
+                def geocode(address, _api_key, *, incluir_precision=False):
                     if address == 'Dirección con fallo':
                         raise geocoding.GeocodingError('Cuota agotada')
-                    return COORDS
+                    return COORDS, {'location_type': 'ROOFTOP'}
 
                 addresses = ['Dirección resuelta', 'Dirección con fallo'] + [f'Pendiente {n}' for n in range(10)]
                 cache_file = Path(directory) / 'geocoding_cache.json'
@@ -82,7 +111,7 @@ class TestPublicacionDeRutas(unittest.TestCase):
     def test_publica_segun_el_resultado_de_geocodificacion(self):
         other_address = 'Otra dirección de prueba'
         cases = [
-            ('un resultado correcto y otro sin resultado', ([COORDS], [[other_address]]), 0, [()]),
+            ('un resultado correcto y otro sin resultado', ([(COORDS, PRIVATE_ADDRESS, ['7123456789'])], [[other_address]]), 0, [()]),
             ('ninguna coincidencia', ([], [[PRIVATE_ADDRESS], [other_address]]), 1, [(['r2:r'],)]),
             ('cuota agotada', geocoding.GeocodingError('Cuota agotada'), 1, []),
             ('acceso denegado', geocoding.GeocodingError('Acceso denegado'), 1, []),
@@ -114,7 +143,12 @@ class TestPublicacionDeRutas(unittest.TestCase):
                 if isinstance(result, geocoding.GeocodingError):
                     sheets.escribir_resultados_por_zona.assert_not_called()
                     sheets.escribir_no_encontradas.assert_not_called()
+                    sheets.marcar_precision_coordenadas.assert_not_called()
                     self.assertIn(str(result), text)
                 else:
                     self.assertEqual(sheets.escribir_resultados_por_zona.call_count, 1 if result[0] else 0)
                     sheets.escribir_no_encontradas.assert_called_once_with(result[1])
+                    if result[0]:
+                        sheets.marcar_precision_coordenadas.assert_called_once_with({PRIVATE_ADDRESS: None})
+                    else:
+                        sheets.marcar_precision_coordenadas.assert_not_called()

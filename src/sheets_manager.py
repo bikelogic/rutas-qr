@@ -1,9 +1,20 @@
 """
 Módulo para gestión de Google Sheets
 """
+from itertools import zip_longest
+
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from config import SCOPES, KEY_FILE, SPREADSHEET_ID
+
+
+QUALITY_MARKER = 'bikelogic_geocoding_quality'
+QUALITY_SHEET_NAME = 'BikeLogic - Qualitat coordenades'
+ROUTE_ADDRESS_COLUMNS = {6: 'G', 9: 'J', 12: 'M', 15: 'P'}
+QUALITY_COLORS = (
+    ('A', {'red': 1, 'green': 0.88, 'blue': 0.65}),
+    ('B', {'red': 0.90, 'green': 0.92, 'blue': 0.94}),
+)
 
 
 class SheetsManager:
@@ -185,6 +196,99 @@ class SheetsManager:
                     print(f"  ✓ Zona {zona_name}: {len(direcciones)} direcciones en {col_dir}, códigos en {col_codigos}")
         
         return resultados
+
+    def marcar_precision_coordenadas(self, precision_por_direccion):
+        """Colorea las direcciones por su texto, de modo que el color siga los cambios de orden."""
+        spreadsheet = self.sheet.get(
+            spreadsheetId=self.spreadsheet_id,
+            fields='sheets(properties(sheetId,title,gridProperties(rowCount)),developerMetadata(metadataKey),conditionalFormats)',
+        ).execute()
+        sheets = {sheet['properties']['title']: sheet for sheet in spreadsheet['sheets']}
+        routes = sheets['Hoja 1']
+        route_id = routes['properties']['sheetId']
+
+        # Si dos direcciones quedan iguales al recortar espacios, prevalece el aviso dudoso.
+        doubtful = {' '.join(address.split()) for address, precision in precision_por_direccion.items() if precision is True}
+        unknown = {' '.join(address.split()) for address, precision in precision_por_direccion.items() if precision is None}
+        groups = [sorted(doubtful - {''}), sorted(unknown - doubtful - {''})]
+        values = [('Coordenada dudosa', 'Precisión no registrada'), *zip_longest(*groups, fillvalue='')]
+        rows = [{'values': [{'userEnteredValue': {'stringValue': cell}} for cell in row]} for row in values]
+
+        quality_id, quality_name, grid_rows, requests = self._quality_sheet(sheets, len(rows))
+        requests.append({'updateCells': {
+            'range': {
+                'sheetId': quality_id, 'startRowIndex': 0, 'endRowIndex': grid_rows,
+                'startColumnIndex': 0, 'endColumnIndex': 2,
+            },
+            'rows': rows,
+            'fields': 'userEnteredValue',
+        }})
+
+        # Sustituir solo nuestras reglas para preservar el formato ajeno.
+        rules = routes.get('conditionalFormats', [])
+        marker = f'N("{QUALITY_MARKER}")'
+        for index in reversed(range(len(rules))):
+            conditions = rules[index].get('booleanRule', {}).get('condition', {}).get('values', [])
+            if any(marker in condition.get('userEnteredValue', '') for condition in conditions):
+                requests.append({'deleteConditionalFormatRule': {'sheetId': route_id, 'index': index}})
+
+        title = quality_name.replace("'", "''").replace('"', '""')
+        for group, (quality_column, color) in zip(groups, QUALITY_COLORS):
+            if not group:
+                continue
+            reference = f'''INDIRECT("'{title}'!${quality_column}$2:${quality_column}${len(group) + 1}")'''
+            for index, column in ROUTE_ADDRESS_COLUMNS.items():
+                cell = f'TRIM({column}2)'
+                formula = f'=SUMPRODUCT(({reference}={cell})*({cell}<>""))+{marker}>0'
+                requests.append({'addConditionalFormatRule': {
+                    'index': 0,
+                    'rule': {
+                        'ranges': [{
+                            'sheetId': route_id, 'startRowIndex': 1, 'startColumnIndex': index, 'endColumnIndex': index + 1,
+                        }],
+                        'booleanRule': {
+                            'condition': {'type': 'CUSTOM_FORMULA', 'values': [{'userEnteredValue': formula}]},
+                            'format': {'backgroundColor': color},
+                        },
+                    },
+                }})
+
+        self.sheet.batchUpdate(spreadsheetId=self.spreadsheet_id, body={'requests': requests}).execute()
+
+    def _quality_sheet(self, sheets, required_rows):
+        """Reutiliza la pestaña auxiliar identificada como propia o crea una al final."""
+        for title, sheet in sheets.items():
+            if title == 'Hoja 1' or not any(
+                item['metadataKey'] == QUALITY_MARKER for item in sheet.get('developerMetadata', [])
+            ):
+                continue
+            sheet_id = sheet['properties']['sheetId']
+            row_count = sheet['properties']['gridProperties']['rowCount']
+            requests = []
+            if row_count < required_rows:
+                requests.append({'appendDimension': {
+                    'sheetId': sheet_id, 'dimension': 'ROWS', 'length': required_rows - row_count,
+                }})
+            return sheet_id, title, max(required_rows, row_count), requests
+
+        title = QUALITY_SHEET_NAME
+        suffix = 2
+        while title in sheets:
+            title = f'{QUALITY_SHEET_NAME} {suffix}'
+            suffix += 1
+        ids = {sheet['properties']['sheetId'] for sheet in sheets.values()}
+        sheet_id = next(number for number in range(1, len(ids) + 2) if number not in ids)
+        row_count = max(2, required_rows)
+        requests = [
+            {'addSheet': {'properties': {
+                'sheetId': sheet_id, 'title': title, 'hidden': True,
+                'gridProperties': {'rowCount': row_count, 'columnCount': 2},
+            }}},
+            {'createDeveloperMetadata': {'developerMetadata': {
+                'metadataKey': QUALITY_MARKER, 'visibility': 'DOCUMENT', 'location': {'sheetId': sheet_id},
+            }}},
+        ]
+        return sheet_id, title, row_count, requests
     
     def escribir_no_encontradas(self, not_found_addresses, rango='r2'):
         """
