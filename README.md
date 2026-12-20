@@ -115,6 +115,8 @@ Edita `src/config.py` para configurar:
 - Polígonos de zonas
 - Punto de depósito (inicio de rutas)
 
+La caché de coordenadas se guarda en `data/geocoding_cache.json` y se limpia al iniciar el procesamiento. Cada resultado caduca a los 30 días de su consulta. `fetched_at` se guarda como fecha ISO 8601 en UTC. Las marcas numéricas antiguas se convierten conservando el momento de la consulta. Las entradas sin fecha se reemplazan cuando se vuelva a consultar la dirección. Si ejecutas Python en otro entorno, puedes indicar un archivo en un volumen persistente con `BIKELOGIC_GEOCODING_CACHE_PATH`. Ese volumen debe admitir bloqueos de archivos y reemplazos atómicos.
+
 ## 📝 Licencia
 
 [Añadir licencia]
