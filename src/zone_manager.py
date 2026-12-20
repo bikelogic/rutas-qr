@@ -7,7 +7,7 @@ from config import ZONE_POLYGONS, DEPOT_COORDS, DEPOT_ADDRESS
 
 def determinar_zona(coord):
     """
-    Determina a qué zona pertenece una coordenada.
+    Devuelve la primera zona configurada que cubre la coordenada, incluido su borde.
     
     Args:
         coord (tuple): Tupla (latitud, longitud)
@@ -19,7 +19,7 @@ def determinar_zona(coord):
     
     for zone_name, zone_coords in ZONE_POLYGONS.items():
         poligono = Polygon(zone_coords)
-        if poligono.contains(punto):
+        if poligono.covers(punto):
             return zone_name
     
     return 'sin_zona'
