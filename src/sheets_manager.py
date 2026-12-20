@@ -185,13 +185,13 @@ class SheetsManager:
         
         return resultados
     
-    def escribir_no_encontradas(self, not_found_addresses, rango='q2'):
+    def escribir_no_encontradas(self, not_found_addresses, rango='r2'):
         """
         Escribe las direcciones que no se pudieron geocodificar.
         
         Args:
             not_found_addresses (list): Lista de direcciones no encontradas
-            rango (str): Rango inicial donde escribir (columna Q)
+            rango (str): Rango inicial donde escribir (columna R)
             
         Returns:
             dict: Resultado de la operación
@@ -213,8 +213,8 @@ class SheetsManager:
             columnas (list): Lista de rangos a limpiar ej: ['d2:d1000', 'e2:e1000']
         """
         if columnas is None:
-            # Columnas: F-G (Indust), I-J (Centre), L-M (Mirasol), O-P (sin_zona), Q (No encontradas)
-            columnas = ['g2:g1000', 'h2:h1000', 'j2:j1000', 'k2:k1000', 'm2:m1000', 'n2:n1000', 'p2:p1000', 'q2:q1000']
+            # La columna Q contiene los códigos de sin_zona; R contiene las no encontradas.
+            columnas = ['g2:g1000', 'h2:h1000', 'j2:j1000', 'k2:k1000', 'm2:m1000', 'n2:n1000', 'p2:p1000', 'q2:q1000', 'r2:r']
         
         for columna in columnas:
             self.sheet.values().clear(
