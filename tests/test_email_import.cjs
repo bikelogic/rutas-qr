@@ -38,6 +38,9 @@ function fakeGoogle({ rows = previousRows, header = ['Codis de Barres', 'PCS', '
     const cache = new Map();
     const batches = [];
     const triggers = [...existingTriggers];
+    const userProperties = new Map();
+    const triggerIds = new WeakMap(triggers.map((trigger, index) => [trigger, String(index)]));
+    let nextTriggerId = triggers.length;
     const otherSheets = structuredClone(existingSheets);
     const statusRows = new Map();
     let gmailChecks = 0;
@@ -64,21 +67,44 @@ function fakeGoogle({ rows = previousRows, header = ['Codis de Barres', 'PCS', '
                 trigger,
                 getHandlerFunction: () => trigger.handler,
                 getEventType: () => 'CLOCK',
+                getUniqueId: () => triggerIds.get(trigger),
             })),
             deleteTrigger: ({ trigger }) => triggers.splice(triggers.indexOf(trigger), 1),
             newTrigger: handler => ({
-                timeBased: () => ({ at: date => ({
-                    create() {
-                        assert.ok(date.getTime() > Date.parse(activeTime), 'la próxima revisión debe estar en el futuro');
-                        triggers.push({ handler, at: date.toISOString() });
-                    },
-                }) }),
+                timeBased() {
+                    const trigger = { handler };
+                    return {
+                        at(date) {
+                            assert.ok(date.getTime() > Date.parse(activeTime), 'la apertura debe estar en el futuro');
+                            trigger.at = date.toISOString();
+                            return this;
+                        },
+                        everyMinutes(minutes) { trigger.minutes = minutes; return this; },
+                        everyDays(days) { trigger.days = days; return this; },
+                        inTimezone(timeZone) { trigger.timeZone = timeZone; return this; },
+                        atHour(hour) { trigger.hour = hour; return this; },
+                        nearMinute(minute) { trigger.minute = minute; return this; },
+                        create() {
+                            const id = String(nextTriggerId++);
+                            triggers.push(trigger);
+                            triggerIds.set(trigger, id);
+                            return { getUniqueId: () => id };
+                        },
+                    };
+                },
             }),
         },
-        PropertiesService: { getScriptProperties: () => ({
-            getProperty: key => properties.get(key),
-            setProperty: (key, value) => properties.set(key, value),
-        }) },
+        PropertiesService: {
+            getScriptProperties: () => ({
+                getProperty: key => properties.get(key),
+                setProperty: (key, value) => properties.set(key, value),
+            }),
+            getUserProperties: () => ({
+                getProperty: key => userProperties.get(key),
+                setProperty: (key, value) => userProperties.set(key, value),
+                deleteProperty: key => userProperties.delete(key),
+            }),
+        },
         CacheService: { getScriptCache: () => ({
             get: key => cache.get(key), put: (key, value) => cache.set(key, value),
         }) },
@@ -214,11 +240,15 @@ function fakeGoogle({ rows = previousRows, header = ['Codis de Barres', 'PCS', '
         } },
     });
     vm.runInContext(script, context);
+    const fireTrigger = trigger => context[trigger.handler]({ triggerUid: triggerIds.get(trigger) });
     return {
         activate: () => context.activarImportacionAutomaticaBikeLogic(),
-        fireScheduled() {
-            const due = triggers.find(({ at }) => at && Date.parse(at) <= Date.parse(activeTime));
-            if (due) context[due.handler]({ triggerUid: 'mock-trigger' });
+        fireTrigger,
+        fireScheduled(handler) {
+            const trigger = triggers.find(item => item.handler === handler);
+            assert.ok(trigger, `falta el activador ${handler}`);
+            if (trigger.at) assert.ok(Date.parse(trigger.at) <= Date.parse(activeTime));
+            fireTrigger(trigger);
         },
         run: () => context.importarAdjuntosBikeLogic(),
         checkAttachments: () => context.comprobarAdjuntosBikeLogic(),
@@ -230,20 +260,30 @@ function fakeGoogle({ rows = previousRows, header = ['Codis de Barres', 'PCS', '
     };
 }
 
+const reviewHandler = 'revisarImportacionAgendadaBikeLogic';
+const openingHandler = 'abrirImportacionProgramadaBikeLogic';
+const recoveryHandler = 'recuperarAperturaImportacionBikeLogic';
+const scheduledOpening = at => ({ handler: openingHandler, at: new Date(at).toISOString() });
+
 test('la activación migra el activador anterior, se puede repetir y conserva otros activadores', () => {
     const otherTrigger = { handler: 'otroProceso', minutes: 5 };
     const google = fakeGoogle({
+        now: '2026-12-20T08:55:00+01:00',
         existingTriggers: [
             { handler: 'importarAdjuntosBikeLogic', minutes: 5 },
             { handler: 'revisarImportacionProgramadaBikeLogic', minutes: 1 },
+            { handler: reviewHandler, at: '2026-12-20T08:05:00.000Z' },
             otherTrigger,
         ],
     });
     google.activate();
     google.activate();
     assert.deepEqual(google.state().triggers, [
-        otherTrigger, { handler: 'revisarImportacionAgendadaBikeLogic', at: '2026-12-20T08:05:00.000Z' },
+        otherTrigger,
+        { handler: recoveryHandler, timeZone: 'Europe/Madrid', hour: 9, minute: 15, days: 1 },
+        scheduledOpening('2026-12-20T09:00:00+01:00'),
     ]);
+    assert.equal(google.state().gmailChecks, 0);
     assert.equal(google.state().batches.length, 0);
     assert.deepEqual([...google.state().statusRows.values()][0][0], ['Último lote importado', 'Todavía sin importaciones']);
 });
@@ -273,56 +313,85 @@ test('el horario reduce las consultas después del primer Excel, incluye el cier
     google.activate();
     const first = mail('first', '2026-12-20T09:46:00+01:00', workbook);
     const second = mail('second', '2026-12-20T09:51:00+01:00', secondWorkbook);
-    for (const [time, inbox, checks, next] of [
-        ['20T08:59', [], 0, '20T09:00'],
-        ['20T09:00', [], 1, '20T09:05'],
-        ['20T09:04', [], 1, '20T09:05'],
-        ['20T09:05', [], 2, '20T09:10'],
-        ['20T09:45', [], 3, '20T09:46'],
-        ['20T09:46', [first], 4, '20T09:51'],
-        ['20T09:47', [first], 4, '20T09:51'],
-        ['20T09:50', [first], 4, '20T09:51'],
-        ['20T09:51', [first, second], 5, '20T09:56'],
-        ['20T10:30', [first, second], 6, '20T10:40'],
-        ['20T10:35', [first, second], 6, '20T10:40'],
-        ['20T10:40', [first, second], 7, '20T10:50'],
-        ['20T10:58', [first, second], 8, '20T11:00'],
-        ['20T11:00', [first, second], 9, '21T09:00'],
-        ['20T11:01', [first, second], 9, '21T09:00'],
-        ['21T09:45', [], 10, '21T09:46'],
-        ['21T09:46', [], 11, '21T09:47'],
+    for (const [time, handler, inbox, checks, interval, opening] of [
+        ['20T09:00', openingHandler, [], 1, 5, '21T09:00'],
+        ['20T09:05', reviewHandler, [], 2, 5, '21T09:00'],
+        ['20T09:18', recoveryHandler, [], 2, 5, '21T09:00'],
+        ['20T09:46', reviewHandler, [], 3, 1, '21T09:00'],
+        ['20T09:47', reviewHandler, [first], 4, 5, '21T09:00'],
+        ['20T09:52', reviewHandler, [first, second], 5, 5, '21T09:00'],
+        ['20T10:32', reviewHandler, [first, second], 6, 10, '21T09:00'],
+        ['20T11:00', reviewHandler, [first, second], 7, undefined, '21T09:00'],
+        ['21T09:00', openingHandler, [], 8, 5, '22T09:00'],
     ]) {
         google.changeInbox(`2026-12-${time}:00+01:00`, inbox);
-        google.fireScheduled();
+        google.fireScheduled(handler);
         assert.equal(google.state().gmailChecks, checks, time);
-        assert.deepEqual(google.state().triggers, [
-            { handler: 'revisarImportacionAgendadaBikeLogic', at: new Date(`2026-12-${next}:00+01:00`).toISOString() },
-        ]);
+        const { triggers } = google.state();
+        assert.deepEqual(triggers.filter(item => item.handler === reviewHandler),
+            interval ? [{ handler: reviewHandler, minutes: interval }] : []);
+        assert.deepEqual(triggers.filter(item => item.handler === openingHandler),
+            [scheduledOpening(`2026-12-${opening}:00+01:00`)]);
+        assert.equal(triggers.filter(item => item.handler === recoveryHandler).length, 1);
     }
     assert.deepEqual(google.state().rows, [firstRow, secondRow]);
     assert.deepEqual([...google.state().statusRows.values()][0], [
         ['Último lote importado', '2026-12-20'],
-        ['Fecha y hora de importación', '20/12/2026 09:51'],
+        ['Fecha y hora de importación', '20/12/2026 09:52'],
         ['Último Excel', 'file-0.xlsx'],
     ]);
 });
 
-test('una consulta con error conserva la próxima revisión programada', () => {
+test('una consulta con error conserva el mismo activador recurrente para el reintento', () => {
     const received = '2026-12-20T09:45:00+01:00';
     const first = mail('first', received, workbook);
-    const google = fakeGoogle({ now: '2026-12-20T09:44:00+01:00', messages: [first], lostResponse: true });
-    google.activate();
-    google.changeInbox(received, [first]);
-    assert.throws(() => google.fireScheduled(), /Respuesta perdida/);
-    assert.deepEqual(google.state().triggers, [
-        { handler: 'revisarImportacionAgendadaBikeLogic', at: '2026-12-20T08:46:00.000Z' },
-    ]);
+    const google = fakeGoogle({ now: received, messages: [first], lostResponse: true });
+    assert.throws(() => google.activate(), /Respuesta perdida/);
+    const pending = google.state().triggers.find(item => item.handler === reviewHandler);
+    assert.equal(pending.minutes, 1);
     google.changeInbox('2026-12-20T09:46:00+01:00', [first]);
-    google.fireScheduled();
+    google.fireTrigger(pending);
     assert.equal(google.state().batches.length, 1);
-    assert.deepEqual(google.state().triggers, [
-        { handler: 'revisarImportacionAgendadaBikeLogic', at: '2026-12-20T08:51:00.000Z' },
-    ]);
+    assert.equal(google.state().triggers.find(item => item.handler === reviewHandler).minutes, 5);
+    google.fireTrigger(pending);
+    assert.equal(google.state().gmailChecks, 2);
+});
+
+for (const { name, handler, lateHandler } of [
+    { name: 'el respaldo diario no duplica la revisión si ya se abrió la mañana', handler: openingHandler, lateHandler: recoveryHandler },
+    { name: 'el respaldo diario activa la revisión si la apertura de las 09:00 no arranca', handler: recoveryHandler, lateHandler: openingHandler },
+]) {
+    test(name, () => {
+        const google = fakeGoogle({ now: '2026-12-20T08:55:00+01:00' });
+        google.activate();
+        const pending = [...google.state().triggers];
+        google.changeInbox('2026-12-20T09:22:00+01:00', []);
+        google.fireScheduled(handler);
+        google.fireTrigger(pending.find(item => item.handler === lateHandler));
+        assert.equal(google.state().gmailChecks, 1);
+        assert.deepEqual(google.state().triggers.filter(item => item.handler === reviewHandler),
+            [{ handler: reviewHandler, minutes: 5 }]);
+    });
+}
+
+test('si la revisión de cierre llega tarde, desactiva la recurrencia sin consultar Gmail', () => {
+    const google = fakeGoogle({ now: '2026-12-20T10:58:00+01:00' });
+    google.activate();
+    google.changeInbox('2026-12-20T11:03:00+01:00', []);
+    google.fireScheduled(reviewHandler);
+    assert.equal(google.state().gmailChecks, 1);
+    assert.ok(!google.state().triggers.some(item => item.handler === reviewHandler));
+    assert.ok(google.state().triggers.some(item => item.handler === openingHandler));
+});
+
+test('una revisión que se retrasa mantiene la misma recurrencia mientras no cambie la franja', () => {
+    const google = fakeGoogle({ now: '2026-12-20T09:00:00+01:00' });
+    google.activate();
+    const recurring = google.state().triggers.find(item => item.handler === reviewHandler);
+    google.changeInbox('2026-12-20T09:17:00+01:00', []);
+    google.fireTrigger(recurring);
+    assert.equal(google.state().gmailChecks, 2);
+    assert.equal(google.state().triggers.find(item => item.handler === reviewHandler), recurring);
 });
 
 for (const scenario of [

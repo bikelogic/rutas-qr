@@ -8,8 +8,9 @@ const IMPORT_PEAK_START = 9 * 60 + 45;
 const IMPORT_PEAK_END = 10 * 60 + 30;
 const IMPORT_CLOSE = 11 * 60;
 const IMPORT_TRIGGER = 'revisarImportacionAgendadaBikeLogic';
-// Apps Script limita cada ejecución a seis minutos.
-const IMPORT_RECOVERY_DELAY_MS = 7 * 60 * 1000;
+const IMPORT_OPEN_TRIGGER = 'abrirImportacionProgramadaBikeLogic';
+const IMPORT_RECOVERY_TRIGGER = 'recuperarAperturaImportacionBikeLogic';
+const IMPORT_INTERVAL_PROPERTY = 'IMPORT_REVIEW_INTERVAL';
 const IMPORT_EXCEL_MIME_TYPES = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   xls: 'application/vnd.ms-excel',
@@ -48,17 +49,51 @@ function activarImportacionAutomaticaBikeLogic() {
     const importedDay = last?.day ?? '';
     properties.setProperty(scheduleKey, JSON.stringify({ importedDay }));
 
-    const next = proximaRevisionImportacion(new Date(), importedDay);
-    programarRevisionImportacion(next);
-    console.log(`Importación automática activada. Próxima revisión: ${Utilities.formatDate(next, IMPORT_TIME_ZONE, 'dd/MM/yyyy HH:mm')} (hora de Madrid).`);
+    const previous = activadoresDeImportacion([
+      IMPORT_TRIGGER, IMPORT_OPEN_TRIGGER, IMPORT_RECOVERY_TRIGGER,
+      'revisarImportacionProgramadaBikeLogic', 'importarAdjuntosBikeLogic',
+    ]);
+    ScriptApp.newTrigger(IMPORT_RECOVERY_TRIGGER).timeBased()
+      .inTimezone(IMPORT_TIME_ZONE).atHour(9).nearMinute(15).everyDays(1).create();
+    for (const trigger of previous) ScriptApp.deleteTrigger(trigger);
   } finally {
     if (lock.hasLock()) lock.releaseLock();
     schedulerLock.releaseLock();
   }
+  abrirImportacionProgramadaBikeLogic();
 }
 
 function importarAdjuntosBikeLogic() {
   ejecutarImportacionBikeLogic();
+}
+
+function abrirImportacionProgramadaBikeLogic() {
+  abrirImportacionBikeLogic(false);
+}
+
+function recuperarAperturaImportacionBikeLogic() {
+  abrirImportacionBikeLogic(true);
+}
+
+function abrirImportacionBikeLogic(esRespaldo) {
+  const lock = LockService.getUserLock();
+  lock.waitLock(10000);
+  try {
+    const now = new Date();
+    const { minute } = horaLocalDeImportacion(now);
+    const abierta = minute >= IMPORT_OPEN && minute < IMPORT_CLOSE;
+    const uid = PropertiesService.getUserProperties().getProperty(IMPORT_INTERVAL_PROPERTY)?.split(':')[0];
+    const recurrente = activadoresDeImportacion([IMPORT_TRIGGER]).some(trigger => trigger.getUniqueId() === uid);
+    if (esRespaldo && (!abierta || recurrente)) return;
+    programarAperturaDeImportacion(now);
+    if (!abierta || recurrente) return;
+
+    // La revisión recurrente queda activa aunque falle esta primera lectura.
+    ajustarActivadorDeImportacion();
+    revisarCorreoDuranteLaManana();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function revisarImportacionAgendadaBikeLogic(event) {
@@ -66,40 +101,67 @@ function revisarImportacionAgendadaBikeLogic(event) {
   const lock = LockService.getUserLock();
   lock.waitLock(10000);
   try {
-    const properties = PropertiesService.getScriptProperties();
-    const scheduleKey = claveDeHorarioImportacion(obtenerIdDeImportacion(properties));
-    const now = new Date();
-    const { minute } = horaLocalDeImportacion(now);
-    const { importedDay } = leerHorarioImportacion(properties, scheduleKey);
+    const uid = PropertiesService.getUserProperties().getProperty(IMPORT_INTERVAL_PROPERTY)?.split(':')[0];
+    if (uid !== String(event.triggerUid)) return;
+    if (!activadoresDeImportacion([IMPORT_TRIGGER]).some(trigger => trigger.getUniqueId() === uid)) return;
+
+    const { minute } = horaLocalDeImportacion(new Date());
     if (minute < IMPORT_OPEN || minute > IMPORT_CLOSE) {
-      programarRevisionImportacion(proximaRevisionImportacion(now, importedDay));
+      ajustarActivadorDeImportacion();
       return;
     }
-
-    // Deja una revisión futura reservada incluso si Google interrumpe la ejecución.
-    const recovery = proximaRevisionImportacion(
-      new Date(now.getTime() + IMPORT_RECOVERY_DELAY_MS),
-      importedDay,
-    );
-    programarRevisionImportacion(recovery);
-    try {
-      ejecutarImportacionBikeLogic();
-    } finally {
-      const next = proximaRevisionImportacion(new Date(), leerHorarioImportacion(properties, scheduleKey).importedDay);
-      if (next.getTime() !== recovery.getTime()) programarRevisionImportacion(next);
-      console.log(`Próxima revisión: ${Utilities.formatDate(next, IMPORT_TIME_ZONE, 'dd/MM/yyyy HH:mm')} (hora de Madrid).`);
-    }
+    revisarCorreoDuranteLaManana();
   } finally {
     lock.releaseLock();
   }
 }
 
-function programarRevisionImportacion(date) {
-  const handlers = [IMPORT_TRIGGER, 'revisarImportacionProgramadaBikeLogic', 'importarAdjuntosBikeLogic'];
-  const previous = ScriptApp.getProjectTriggers().filter(trigger =>
+function revisarCorreoDuranteLaManana() {
+  try {
+    ejecutarImportacionBikeLogic();
+  } finally {
+    ajustarActivadorDeImportacion();
+  }
+}
+
+function ajustarActivadorDeImportacion() {
+  const previous = activadoresDeImportacion([IMPORT_TRIGGER]);
+  const { day, minute } = horaLocalDeImportacion(new Date());
+  const userProperties = PropertiesService.getUserProperties();
+  if (minute < IMPORT_OPEN || minute >= IMPORT_CLOSE) {
+    for (const trigger of previous) ScriptApp.deleteTrigger(trigger);
+    userProperties.deleteProperty(IMPORT_INTERVAL_PROPERTY);
+    console.log('Horario de importación cerrado. Las revisiones se reanudarán por la mañana.');
+    return;
+  }
+
+  const properties = PropertiesService.getScriptProperties();
+  const key = claveDeHorarioImportacion(obtenerIdDeImportacion(properties));
+  const { importedDay } = leerHorarioImportacion(properties, key);
+  const peak = minute >= IMPORT_PEAK_START && minute < IMPORT_PEAK_END;
+  const interval = peak ? (importedDay === day ? 5 : 1) : (importedDay === day ? 10 : 5);
+  const [current] = previous;
+  if (previous.length === 1 && userProperties.getProperty(IMPORT_INTERVAL_PROPERTY) === `${current.getUniqueId()}:${interval}`) return;
+
+  const trigger = ScriptApp.newTrigger(IMPORT_TRIGGER).timeBased().everyMinutes(interval).create();
+  userProperties.setProperty(IMPORT_INTERVAL_PROPERTY, `${trigger.getUniqueId()}:${interval}`);
+  for (const previousTrigger of previous) ScriptApp.deleteTrigger(previousTrigger);
+  console.log(`Revisión recurrente activa cada ${interval} min dentro del horario de importación.`);
+}
+
+function activadoresDeImportacion(handlers) {
+  return ScriptApp.getProjectTriggers().filter(trigger =>
     trigger.getEventType() === ScriptApp.EventType.CLOCK && handlers.includes(trigger.getHandlerFunction()));
-  ScriptApp.newTrigger(IMPORT_TRIGGER).timeBased().at(date).create();
+}
+
+function programarAperturaDeImportacion(now) {
+  const { day, minute } = horaLocalDeImportacion(now);
+  const tomorrow = new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const opening = fechaDeRevisionImportacion(minute < IMPORT_OPEN ? day : tomorrow, IMPORT_OPEN);
+  const previous = activadoresDeImportacion([IMPORT_OPEN_TRIGGER]);
+  ScriptApp.newTrigger(IMPORT_OPEN_TRIGGER).timeBased().at(opening).create();
   for (const trigger of previous) ScriptApp.deleteTrigger(trigger);
+  console.log(`Apertura de la mañana solicitada: ${Utilities.formatDate(opening, IMPORT_TIME_ZONE, 'dd/MM/yyyy HH:mm')} (hora de Madrid).`);
 }
 
 function horaLocalDeImportacion(date) {
@@ -111,21 +173,6 @@ function fechaDeRevisionImportacion(day, minute) {
   const hour = String(Math.floor(minute / 60)).padStart(2, '0');
   const minutes = String(minute % 60).padStart(2, '0');
   return Utilities.parseDate(`${day} ${hour}:${minutes}`, IMPORT_TIME_ZONE, 'yyyy-MM-dd HH:mm');
-}
-
-function proximaRevisionImportacion(now, importedDay) {
-  const { day, minute } = horaLocalDeImportacion(now);
-  if (minute < IMPORT_OPEN) return fechaDeRevisionImportacion(day, IMPORT_OPEN);
-  if (minute >= IMPORT_CLOSE) {
-    const tomorrow = new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    return fechaDeRevisionImportacion(tomorrow, IMPORT_OPEN);
-  }
-
-  const peak = minute >= IMPORT_PEAK_START && minute < IMPORT_PEAK_END;
-  const alreadyImported = importedDay === day;
-  const interval = peak ? (alreadyImported ? 5 : 1) : (alreadyImported ? 10 : 5);
-  const endOfWindow = peak ? IMPORT_PEAK_END : minute < IMPORT_PEAK_START ? IMPORT_PEAK_START : IMPORT_CLOSE;
-  return fechaDeRevisionImportacion(day, Math.min(minute + interval, endOfWindow));
 }
 
 function claveDeHorarioImportacion(spreadsheetId) {
