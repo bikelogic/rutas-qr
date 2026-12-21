@@ -76,6 +76,10 @@ La caché conserva `location_type` y `partial_match` cuando Google los devuelve.
 
 El importador guarda las cinco columnas de los adjuntos en A:E de la plantilla de rutas. El primer Excel válido del día sustituye el lote anterior y los siguientes se añaden debajo. La [guía del importador de Gmail](docs/importer/SETUP.md) explica cómo probarlo en la copia y activar la revisión periódica.
 
+## Calcular las rutas en la nube
+
+El trabajo de Cloud Run ejecuta Python desde un botón privado del Sheets y conserva la caché entre cálculos. La [guía de despliegue](docs/cloud/SETUP.md) incluye los pasos para probarlo con una copia y preparar el botón del equipo.
+
 ## 📱 Escáner de Códigos de Barras
 
 Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.

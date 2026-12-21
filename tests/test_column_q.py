@@ -25,7 +25,7 @@ class TestColumnasResultados(unittest.TestCase):
             ),
         ]
         zonas = {'sin_zona': [((41.4, 2.0), 'Carrer C', ['0012345678'])]}
-        escrituras_altres = [('p2', [['Carrer C']], 'USER_ENTERED'), ('q2', [['0012345678']], 'RAW')]
+        escrituras_altres = [('Hoja 1!p2', [['Carrer C']], 'USER_ENTERED'), ('Hoja 1!q2', [['0012345678']], 'RAW')]
 
         for nombre, no_encontradas, escrituras_errores in casos:
             with self.subTest(caso=nombre):

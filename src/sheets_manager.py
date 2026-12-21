@@ -3,6 +3,7 @@ Módulo para gestión de Google Sheets
 """
 from itertools import zip_longest
 
+import google.auth
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from config import SCOPES, KEY_FILE, SPREADSHEET_ID
@@ -25,14 +26,14 @@ class SheetsManager:
         Inicializa el gestor de Google Sheets.
         
         Args:
-            key_file (str): Ruta al archivo de credenciales JSON
+            key_file (str | None): Archivo JSON local o credenciales del entorno si es None
             spreadsheet_id (str): ID del spreadsheet de Google Sheets
         """
         self.spreadsheet_id = spreadsheet_id
-        self.creds = service_account.Credentials.from_service_account_file(
-            key_file, 
-            scopes=SCOPES
-        )
+        if key_file:
+            self.creds = service_account.Credentials.from_service_account_file(key_file, scopes=SCOPES)
+        else:
+            self.creds, _ = google.auth.default(scopes=SCOPES)
         self.service = build('sheets', 'v4', credentials=self.creds)
         self.sheet = self.service.spreadsheets()
     
@@ -150,10 +151,10 @@ class SheetsManager:
         """
         if columnas_destino is None:
             columnas_destino = {
-                'Indust': ('g2', 'h2'),
-                'Centre': ('j2', 'k2'),
-                'Mirasol': ('m2', 'n2'),
-                'sin_zona': ('p2', 'q2')
+                'Indust': ('Hoja 1!g2', 'Hoja 1!h2'),
+                'Centre': ('Hoja 1!j2', 'Hoja 1!k2'),
+                'Mirasol': ('Hoja 1!m2', 'Hoja 1!n2'),
+                'sin_zona': ('Hoja 1!p2', 'Hoja 1!q2')
             }
         
         resultados = {}

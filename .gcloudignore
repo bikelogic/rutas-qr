@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!.dockerignore
+!cloud/
+!cloud/requirements.txt
+!cloud/config.py
+!cloud/job.py
+!cloud/storage_state.py
+!src/
+!src/main.py
+!src/address_model_cleaner.py
+!src/geocoding.py
+!src/sheets_manager.py
+!src/zone_manager.py
+!src/line_distance_solver.py
+!data/
+!data/Poligons*

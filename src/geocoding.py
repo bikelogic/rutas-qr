@@ -82,6 +82,10 @@ def _read_cache(now):
         print('  ⚠️ Archivo de caché dañado. Se reconstruirá con nuevas consultas.')
         return {}, True
 
+    return _normalize_cache(data, now)
+
+
+def _normalize_cache(data, now):
     if not isinstance(data, dict):
         print('  ⚠️ Formato de caché inválido. Se reconstruirá con nuevas consultas.')
         return {}, True
@@ -101,15 +105,19 @@ def _read_cache(now):
     return valid, needs_migration or len(valid) != len(data)
 
 
-def _write_cache(cache):
-    """Reemplaza el archivo completo bajo el bloqueo del proceso que llama."""
-    serialized = {
+def _serialize_cache(cache):
+    return {
         address: {
             **entry,
             'fetched_at': datetime.fromtimestamp(entry['fetched_at'], timezone.utc).isoformat().replace('+00:00', 'Z'),
         }
         for address, entry in cache.items()
     }
+
+
+def _write_cache(cache):
+    """Reemplaza el archivo completo bajo el bloqueo del proceso que llama."""
+    serialized = _serialize_cache(cache)
     temporary = _temporary_cache_file()
     temporary.unlink(missing_ok=True)
     try:
