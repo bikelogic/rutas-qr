@@ -13,10 +13,17 @@ from sheets_manager import crear_manager_sheets
 from zone_manager import separar_por_zonas
 
 
-def procesar_rutas(diagnostico=False):
+def procesar_rutas(diagnostico=False, *, usar_perfiles=False):
     print('BikeLogic · Procesamiento de rutas')
     print('[1/4] Leyendo el lote de Google Sheets…')
     sheets_manager = crear_manager_sheets()
+    try:
+        perfil = sheets_manager.leer_perfil_ruta() if usar_perfiles else None
+    except ValueError as error:
+        print(f'Perfil de ruta inválido. {error} Se conservan las rutas anteriores.', file=sys.stderr)
+        return 1
+    if perfil:
+        print(f'Perfil de ruta: {perfil["name"]}')
     direcciones_raw, codigos_barras, filas_eliminadas = sheets_manager.leer_direcciones_completas()
     print(f'  {len(direcciones_raw)} envíos con dirección, {len(filas_eliminadas)} filas Q-PRINTING omitidas.')
     if not direcciones_raw:
@@ -43,7 +50,7 @@ def procesar_rutas(diagnostico=False):
         return 1
 
     print('[3/4] Ordenando las paradas por zona…')
-    zonas_ordenadas = procesar_zonas_con_linea(separar_por_zonas(puntos))
+    zonas_ordenadas = procesar_zonas_con_linea(separar_por_zonas(puntos), perfil['lines'] if perfil else None)
     print('[4/4] Publicando en Google Sheets…')
     sheets_manager.limpiar_columnas_resultados()
     sheets_manager.escribir_resultados_por_zona(zonas_ordenadas, excluir_inicio_fin=False)
@@ -64,13 +71,13 @@ def procesar_rutas(diagnostico=False):
     return 0
 
 
-def main(argv=None):
+def main(argv=None, *, usar_perfiles=False):
     parser = ArgumentParser(description='Procesa un lote de rutas de BikeLogic.')
     parser.add_argument('--diagnostico', action='store_true', help='Muestra las direcciones antes y después de limpiarlas.')
     args = parser.parse_args(argv)
 
     try:
-        return procesar_rutas(diagnostico=args.diagnostico)
+        return procesar_rutas(diagnostico=args.diagnostico, usar_perfiles=usar_perfiles)
     except KeyboardInterrupt:
         print('Proceso interrumpido.', file=sys.stderr)
         return 130

@@ -1,6 +1,7 @@
 """Entrada del trabajo privado de Cloud Run."""
 import os
 import sys
+from functools import partial
 from pathlib import Path
 
 from storage_state import RoutingInProgress, lock_routing, persist_cache, restore_cache
@@ -40,7 +41,7 @@ def main():
         from main import main as route_main
 
         bucket = storage.Client().bucket(os.environ['BIKELOGIC_STORAGE_BUCKET'])
-        return run_job(bucket, route_main)
+        return run_job(bucket, partial(route_main, usar_perfiles=True))
     except RoutingInProgress:
         print('Ya hay un cálculo de rutas en marcha. Esta ejecución no publicará resultados.', file=sys.stderr)
         return 2

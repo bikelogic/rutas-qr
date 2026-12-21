@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
@@ -15,6 +15,8 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'cloud')]
 import config
 import geocoding
 from job import run_job
+from main import procesar_rutas
+from sheets_manager import SheetsManager
 from storage_state import CACHE_PREFIX, LOCK_OBJECT, RoutingInProgress, lock_routing
 
 
@@ -70,6 +72,51 @@ class Blob:
 
 
 class TestCloudJob(unittest.TestCase):
+    def test_selected_line_controls_the_published_order(self):
+        a = (41.48, 2.08)
+        b = (41.49, 2.09)
+        stops = [(a, 'Carrer A', ['001']), (b, 'Carrer B', ['002'])]
+        for line, expected in (([a, b], stops), ([b, a], stops[::-1])):
+            with self.subTest(line=line):
+                manager = Mock()
+                manager.leer_perfil_ruta.return_value = {'name': 'Tarda', 'lines': {'Centre': line}}
+                manager.leer_direcciones_completas.return_value = (['Carrer A', 'Carrer B'], ['001', '002'], [])
+                with (
+                    patch('main.crear_manager_sheets', return_value=manager),
+                    patch('main.procesar_direcciones_con_modelo', return_value=['Carrer A', 'Carrer B']),
+                    patch('main.geocode_and_store_fast', return_value=(stops, [])),
+                    patch('main.separar_por_zonas', return_value={'Centre': stops}),
+                ):
+                    self.assertEqual(procesar_rutas(usar_perfiles=True), 0)
+                manager.escribir_resultados_por_zona.assert_called_once_with({'Centre': expected}, excluir_inicio_fin=False)
+
+    def test_selected_profile_is_read_from_the_sheet_and_validated(self):
+        line = [[41.48, 2.08], [41.49, 2.09]]
+        profile = {'name': 'Tarda', 'lines': {zone: line for zone in config.ZONE_ROUTE_LINES}}
+        invalid_profile = {'name': 'Incomplet', 'lines': {'Centre': line}}
+        for has_sheet, snapshot, expected in (
+            (False, None, None),
+            (True, None, None),
+            (True, profile, profile),
+            (True, invalid_profile, ValueError),
+        ):
+            with self.subTest(has_sheet=has_sheet, profile=snapshot):
+                manager = SheetsManager.__new__(SheetsManager)
+                manager.spreadsheet_id = 'routes-sheet'
+                manager.sheet = Mock()
+                title = 'Perfils de ruta' if has_sheet else 'Hoja 1'
+                manager.sheet.get.return_value.execute.return_value = {'sheets': [{'properties': {'title': title}}]}
+                manager.leer_columna = Mock(return_value=[json.dumps(snapshot)] if snapshot else [])
+                if expected is ValueError:
+                    with self.assertRaisesRegex(ValueError, 'cada zona'):
+                        manager.leer_perfil_ruta()
+                else:
+                    self.assertEqual(manager.leer_perfil_ruta(), expected)
+                if has_sheet:
+                    manager.leer_columna.assert_called_once_with("'Perfils de ruta'!F2")
+                else:
+                    manager.leer_columna.assert_not_called()
+
     def test_cloud_config_uses_existing_routes_and_environment_identity(self):
         spec = importlib.util.spec_from_file_location('deployed_config', ROOT / 'cloud' / 'config.py')
         deployed_config = importlib.util.module_from_spec(spec)

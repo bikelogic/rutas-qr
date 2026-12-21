@@ -1,21 +1,31 @@
 """
 Módulo para gestión de Google Sheets
 """
+import json
 from itertools import zip_longest
 
 import google.auth
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
-from config import SCOPES, KEY_FILE, SPREADSHEET_ID
+from config import SCOPES, KEY_FILE, SPREADSHEET_ID, ZONE_ROUTE_LINES
 
 
 QUALITY_MARKER = 'bikelogic_geocoding_quality'
 QUALITY_SHEET_NAME = 'BikeLogic - Qualitat coordenades'
+ROUTE_PROFILE_SHEET = 'Perfils de ruta'
 ROUTE_ADDRESS_COLUMNS = {6: 'G', 9: 'J', 12: 'M', 15: 'P'}
 QUALITY_COLORS = (
     ('A', {'red': 1, 'green': 0.88, 'blue': 0.65}),
     ('B', {'red': 0.90, 'green': 0.92, 'blue': 0.94}),
 )
+
+
+def _punto_de_perfil_valido(punto):
+    return (
+        isinstance(punto, list) and len(punto) == 2
+        and all(type(valor) in (float, int) for valor in punto)
+        and -90 <= punto[0] <= 90 and -180 <= punto[1] <= 180
+    )
 
 
 class SheetsManager:
@@ -97,6 +107,34 @@ class SheetsManager:
         ).execute()
         
         return result.get('values', [])
+
+    def leer_perfil_ruta(self):
+        documento = self.sheet.get(
+            spreadsheetId=self.spreadsheet_id, fields='sheets(properties(title))',
+        ).execute()
+        if not any(item['properties']['title'] == ROUTE_PROFILE_SHEET for item in documento.get('sheets', [])):
+            return None
+
+        snapshot = self.leer_columna(f"'{ROUTE_PROFILE_SHEET}'!F2")
+        if not snapshot or not snapshot[0]:
+            return None
+
+        try:
+            perfil = json.loads(snapshot[0])
+        except (TypeError, ValueError):
+            raise ValueError('El perfil seleccionado no contiene un JSON válido.') from None
+
+        if not isinstance(perfil, dict) or not isinstance(perfil.get('name'), str) or not perfil['name'].strip():
+            raise ValueError('Al perfil seleccionado le falta el nombre.')
+        lineas = perfil.get('lines')
+        if not isinstance(lineas, dict) or lineas.keys() != ZONE_ROUTE_LINES.keys():
+            raise ValueError('El perfil debe contener una línea por cada zona de reparto.')
+        for zona, puntos in lineas.items():
+            if not isinstance(puntos, list) or not all(_punto_de_perfil_valido(punto) for punto in puntos):
+                raise ValueError(f'El perfil de {zona} contiene coordenadas inválidas.')
+            if len({tuple(punto) for punto in puntos}) < 2:
+                raise ValueError(f'El perfil de {zona} necesita al menos dos puntos distintos.')
+        return perfil
     
     def leer_direcciones_completas(self):
         """

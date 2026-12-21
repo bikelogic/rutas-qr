@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base target="_blank">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #172519; background: #f5f7f3; font: 14px/1.45 system-ui, sans-serif; }
+    main { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr); gap: 16px; padding: 14px; }
+    aside, .viewer { min-width: 0; }
+    button, input, select { font: inherit; }
+    button { border: 1px solid #c0cdc0; border-radius: 7px; background: white; color: inherit; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #367044; outline-offset: 3px; }
+    .profiles { display: grid; gap: 8px; padding: 3px; }
+    .profile { display: flex; align-items: end; gap: 8px; width: 100%; padding: 8px; background: white; border: 1px solid #c0cdc0; border-radius: 7px; }
+    .profile label { display: grid; gap: 5px; flex: 1; min-width: 0; font-weight: 650; }
+    .profile select { width: 100%; border: 1px solid #c0cdc0; border-radius: 4px; padding: 4px; color: inherit; background: white; font-weight: 400; }
+    .zone[aria-pressed="true"] { background: #e2efe2; border-color: #57825e; }
+    .profile canvas { width: 41px; height: 32px; flex: none; background: #f2f5ee; border-radius: 4px; }
+    .zones { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .zone, .secondary { padding: 6px 10px; }
+    .swatch { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+    .map { height: min(390px, 58vh); min-height: 240px; background: #e9eee7; border: 1px solid #c3d3c3; border-radius: 9px; overflow: hidden; }
+    .map canvas { width: 100%; height: 100%; }
+    .arrow { background: white; border-radius: 50%; text-align: center; line-height: 15px; font-size: 15px; font-weight: 800; }
+    .endpoint { background: white; border: 2px solid currentColor; border-radius: 50%; font-weight: 800; text-align: center; line-height: 16px; }
+    .endpoint-Indust { color: #b04a20; }
+    .endpoint-Centre { color: #135daa; }
+    .endpoint-Mirasol { color: #207545; }
+    .legend { margin: 6px 0 0; color: #435647; font-size: 12px; }
+    .status { min-height: 22px; margin: 8px 0; color: #274c2e; }
+    .status.error { color: #a12522; }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .primary { padding: 8px 14px; font-weight: 650; color: white; background: #244e31; border-color: #244e31; }
+    .catalog-actions { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 3px; }
+    form { background: white; border: 1px solid #c0cdc0; padding: 9px; border-radius: 7px; }
+    form label { display: block; margin-bottom: 8px; }
+    form input, form select { display: block; width: 100%; }
+    form p { font-size: 12px; margin: 7px 0; }
+    @media (max-width: 620px) { main { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <aside>
+      <div id="profiles" class="profiles" role="group" aria-label="Línia de cada zona"></div>
+      <div class="catalog-actions">
+        <button id="add" class="secondary" type="button" aria-expanded="false" aria-controls="new-lines">Afegir CSV</button>
+        <button id="remove" class="secondary" type="button" aria-expanded="false" aria-controls="remove-line">Eliminar CSV…</button>
+      </div>
+      <form id="new-lines" hidden>
+        <label>Zona <select id="import-zone" required></select></label>
+        <label>Fitxers de ruta <input id="csv" type="file" accept=".csv,text/csv" multiple required></label>
+        <p>Cada CSV s’afegeix amb el seu nom de fitxer. Ha de contenir una columna WKT.</p>
+        <button id="save" class="secondary" type="submit">Importar CSV</button>
+      </form>
+      <form id="remove-line" hidden>
+        <label>Zona <select id="remove-zone" required></select></label>
+        <label>Línia <select id="remove-name" required></select></label>
+        <p id="remove-note">La línia s’eliminarà només d’aquesta zona.</p>
+        <button id="confirm-remove" class="secondary" type="submit">Eliminar línia</button>
+        <button id="cancel-remove" class="secondary" type="button">Cancel·lar</button>
+      </form>
+    </aside>
+    <section class="viewer" aria-label="Mapa de les rutes">
+      <div class="zones" id="zones" role="group" aria-label="Zones al mapa"></div>
+      <div class="map" id="map" aria-label="Previsualització de les línies de ruta">
+        <canvas id="diagram" hidden></canvas>
+      </div>
+      <p class="legend" id="map-note">I · Inici &nbsp; F · Final &nbsp; → · Sentit de la línia</p>
+      <p id="status" class="status" role="status">Carregant línies…</p>
+      <div class="actions">
+        <button id="calculate" class="primary" type="button" disabled>Calcular les rutes</button>
+        <button id="set-default" class="secondary" type="button" disabled>Desar com a predeterminades</button>
+        <button id="close" class="secondary" type="button">Tancar</button>
+      </div>
+    </section>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+  <script>
+    const zones = {
+      Indust: { label: 'Indústria / Fàbriques', color: '#b04a20' },
+      Centre: { label: 'Centre', color: '#135daa' },
+      Mirasol: { label: 'Mira-sol', color: '#207545' },
+    };
+    const get = id => document.getElementById(id);
+    const profileList = get('profiles');
+    const zoneList = get('zones');
+    const form = get('new-lines');
+    const importZone = get('import-zone');
+    const csvInput = get('csv');
+    const removeForm = get('remove-line');
+    const removeZone = get('remove-zone');
+    const removeName = get('remove-name');
+    const confirmRemove = get('confirm-remove');
+    const calculate = get('calculate');
+    const setDefault = get('set-default');
+    const save = get('save');
+    const mapNote = get('map-note');
+    const map = window.L ? L.map('map', { scrollWheelZoom: false }) : null;
+    const drawing = map ? L.layerGroup().addTo(map) : null;
+    const selectedNames = {};
+    const selectedLines = {};
+    let catalog = {};
+    let activeZone = '';
+    let submitted = false;
+
+    if (map) {
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }).on('tileerror', () => {
+        mapNote.textContent = 'Mapa de carrers temporalment no disponible. I · Inici, F · Final, → · Sentit.';
+      }).addTo(map);
+    } else {
+      get('diagram').hidden = false;
+      mapNote.textContent = 'Croquis de la ruta. I · Inici, F · Final, → · Sentit.';
+    }
+
+    function showStatus(message, failed = false) {
+      const status = get('status');
+      status.textContent = message;
+      status.classList.toggle('error', failed);
+    }
+
+    function drawDiagram(canvas, lines, showDirection = false) {
+      const points = Object.values(lines).flat();
+      const x = points.map(point => point[1]);
+      const y = points.map(point => point[0]);
+      const minX = Math.min(...x), maxX = Math.max(...x);
+      const minY = Math.min(...y), maxY = Math.max(...y);
+      const cos = Math.cos((minY + maxY) * Math.PI / 360);
+      const margin = showDirection ? 22 : 4;
+      const width = canvas.width, height = canvas.height;
+      const scale = Math.min((width - 2 * margin) / ((maxX - minX) * cos || 1e-8),
+        (height - 2 * margin) / (maxY - minY || 1e-8));
+      const project = ([lat, lng]) => [width / 2 + (lng - (minX + maxX) / 2) * scale * cos,
+        height / 2 - (lat - (minY + maxY) / 2) * scale];
+      const context = canvas.getContext('2d');
+      context.clearRect(0, 0, width, height);
+      for (const [zone, line] of Object.entries(lines)) {
+        const projected = line.map(project);
+        context.strokeStyle = context.fillStyle = zones[zone].color;
+        context.lineWidth = showDirection ? 3 : 1.5;
+        context.lineJoin = 'round';
+        context.beginPath();
+        context.moveTo(...projected[0]);
+        projected.slice(1).forEach(point => context.lineTo(...point));
+        context.stroke();
+        if (showDirection) {
+          const middle = Math.floor((projected.length - 1) / 2);
+          const [sx, sy] = projected[middle], [ex, ey] = projected[middle + 1];
+          context.save();
+          context.translate((sx + ex) / 2, (sy + ey) / 2);
+          context.rotate(Math.atan2(ey - sy, ex - sx));
+          context.font = 'bold 19px system-ui';
+          context.fillText('➜', -7, 5);
+          context.restore();
+          context.font = 'bold 13px system-ui';
+          for (const [label, point] of [['I', projected[0]], ['F', projected.at(-1)]]) {
+            context.fillText(label, point[0] + 5, point[1] - 5);
+          }
+        }
+      }
+    }
+
+    function drawMap() {
+      const lines = activeZone && selectedLines[activeZone]
+        ? { [activeZone]: selectedLines[activeZone] } : selectedLines;
+      if (!Object.keys(lines).length) return;
+      if (!map) {
+        const canvas = get('diagram');
+        canvas.width = canvas.clientWidth;
+        canvas.height = canvas.clientHeight;
+        drawDiagram(canvas, lines, true);
+        return;
+      }
+      drawing.clearLayers();
+      const bounds = L.latLngBounds([]);
+      for (const [zone, points] of Object.entries(lines)) {
+        const { color, label } = zones[zone];
+        L.polyline(points, { color, weight: 5, opacity: .9 }).addTo(drawing);
+        bounds.extend(L.latLngBounds(points));
+        for (const [mark, point, text] of [['I', points[0], 'Inici'], ['F', points.at(-1), 'Final']]) {
+          const icon = L.divIcon({ className: `endpoint endpoint-${zone}`, html: mark, iconSize: [20, 20], iconAnchor: [10, 10] });
+          L.marker(point, { icon, title: `${label} · ${text}`, zIndexOffset: 200 }).addTo(drawing);
+        }
+        const step = Math.max(1, Math.ceil((points.length - 1) / 6));
+        for (let index = Math.floor(step / 2); index < points.length - 1; index += step) {
+          const start = map.project(points[index], 14), end = map.project(points[index + 1], 14);
+          const angle = Math.atan2(end.y - start.y, end.x - start.x) * 180 / Math.PI;
+          const center = map.unproject(start.add(end).divideBy(2), 14);
+          const icon = L.divIcon({ className: 'arrow', iconSize: [15, 15], iconAnchor: [7, 7],
+            html: `<span style="display:block;color:${color};transform:rotate(${angle}deg)">➜</span>` });
+          L.marker(center, { icon, interactive: false, keyboard: false }).addTo(drawing);
+        }
+      }
+      map.invalidateSize();
+      map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 });
+    }
+
+    function selectMapZone(key) {
+      activeZone = key;
+      for (const item of zoneList.children) item.setAttribute('aria-pressed', String(item.dataset.zone === key));
+      drawMap();
+    }
+
+    for (const [key, zone] of [['', { label: 'Totes' }], ...Object.entries(zones)]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'zone';
+      button.dataset.zone = key;
+      button.setAttribute('aria-pressed', String(key === activeZone));
+      if (zone.color) {
+        const swatch = document.createElement('span');
+        swatch.className = 'swatch';
+        swatch.style.backgroundColor = zone.color;
+        button.append(swatch);
+      }
+      button.append(zone.label);
+      button.addEventListener('click', () => selectMapZone(key));
+      zoneList.append(button);
+      if (key) {
+        importZone.add(new Option(zone.label, key));
+        removeZone.add(new Option(zone.label, key));
+      }
+    }
+
+    function displayProfiles({ options, selected }) {
+      catalog = options;
+      profileList.replaceChildren();
+      for (const [key, zone] of Object.entries(zones)) {
+        const row = document.createElement('div');
+        row.className = 'profile';
+        const label = document.createElement('label');
+        label.append(zone.label);
+        const select = document.createElement('select');
+        if (!options[key].length) select.add(new Option('Sense línies disponibles', ''));
+        for (const line of options[key]) select.add(new Option(line.name, line.name));
+        if (options[key].some(line => line.name === selected[key])) select.value = selected[key];
+        label.append(select);
+        const thumbnail = document.createElement('canvas');
+        thumbnail.width = 41;
+        thumbnail.height = 32;
+        thumbnail.setAttribute('aria-hidden', 'true');
+        function updateLine() {
+          const line = options[key].find(item => item.name === select.value);
+          if (line) {
+            selectedNames[key] = line.name;
+            selectedLines[key] = line.points;
+            drawDiagram(thumbnail, { [key]: line.points });
+          } else {
+            delete selectedNames[key];
+            delete selectedLines[key];
+          }
+        }
+        updateLine();
+        select.addEventListener('change', () => {
+          updateLine();
+          setBusy(false);
+          selectMapZone(activeZone ? key : '');
+        });
+        row.append(label, thumbnail);
+        profileList.append(row);
+      }
+      setBusy(false);
+      drawMap();
+    }
+
+    function setBusy(busy) {
+      calculate.disabled = busy || submitted || Object.keys(selectedLines).length !== Object.keys(zones).length;
+      setDefault.disabled = calculate.disabled;
+      save.disabled = busy || submitted;
+      get('add').disabled = busy || submitted;
+      get('remove').disabled = busy || submitted;
+      importZone.disabled = busy || submitted;
+      csvInput.disabled = busy || submitted;
+      removeZone.disabled = busy || submitted;
+      removeName.disabled = busy || submitted;
+      confirmRemove.disabled = busy || submitted || (catalog[removeZone.value]?.length ?? 0) < 2;
+      get('cancel-remove').disabled = busy || submitted;
+      for (const select of profileList.querySelectorAll('select')) select.disabled = busy || submitted;
+    }
+
+    function onFailure(error) {
+      setBusy(false);
+      showStatus(error.message, true);
+    }
+
+    calculate.addEventListener('click', () => {
+      setBusy(true);
+      showStatus('Enviant el càlcul…');
+      const displayed = Object.fromEntries(Object.keys(zones).map(zone => [zone, selectedLines[zone]]));
+      google.script.run.withFailureHandler(onFailure).withSuccessHandler(message => {
+        submitted = true;
+        setBusy(false);
+        showStatus(message);
+      }).iniciarCalculoConPerfilBikeLogic({ ...selectedNames }, JSON.stringify(displayed));
+    });
+    setDefault.addEventListener('click', () => {
+      setBusy(true);
+      showStatus('Desant les línies predeterminades…');
+      google.script.run.withFailureHandler(onFailure).withSuccessHandler(message => {
+        setBusy(false);
+        showStatus(message);
+      }).guardarLineasPredeterminadasBikeLogic({ ...selectedNames });
+    });
+    get('close').addEventListener('click', () => google.script.host.close());
+    function showRemoveForm(visible) {
+      removeForm.hidden = !visible;
+      get('remove').setAttribute('aria-expanded', String(visible));
+    }
+
+    function updateRemoveNames() {
+      const zone = removeZone.value;
+      const lines = catalog[zone] ?? [];
+      removeName.replaceChildren(...lines.map(line => new Option(line.name, line.name)));
+      if (lines.some(line => line.name === selectedNames[zone])) removeName.value = selectedNames[zone];
+      get('remove-note').textContent = lines.length > 1
+        ? 'La línia s’eliminarà només d’aquesta zona.' : 'Cada zona ha de conservar com a mínim una línia.';
+      setBusy(false);
+    }
+
+    get('remove').addEventListener('click', () => {
+      if (!removeForm.hidden) {
+        showRemoveForm(false);
+        return;
+      }
+      form.hidden = true;
+      get('add').setAttribute('aria-expanded', 'false');
+      if (activeZone) removeZone.value = activeZone;
+      updateRemoveNames();
+      showRemoveForm(true);
+      removeZone.focus();
+    });
+    get('cancel-remove').addEventListener('click', () => {
+      showRemoveForm(false);
+      get('remove').focus();
+    });
+    removeZone.addEventListener('change', updateRemoveNames);
+    removeForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const zone = removeZone.value;
+      const line = (catalog[zone] ?? []).find(option => option.name === removeName.value);
+      if (!line || confirmRemove.disabled) return;
+      const previous = { ...selectedNames };
+      if (previous[zone] === line.name) delete previous[zone];
+      setBusy(true);
+      showStatus('Eliminant la línia…');
+      google.script.run.withFailureHandler(onFailure).withSuccessHandler(data => {
+        showRemoveForm(false);
+        displayProfiles({ ...data, selected: { ...data.selected, ...previous } });
+        selectMapZone(zone);
+        showStatus(`Línia «${line.name}» eliminada de ${zones[zone].label}.`);
+        get('remove').focus();
+      }).eliminarLineaBikeLogic(zone, line.name, JSON.stringify(line.points));
+    });
+    get('add').addEventListener('click', event => {
+      showRemoveForm(false);
+      form.hidden = !form.hidden;
+      event.currentTarget.setAttribute('aria-expanded', String(!form.hidden));
+      if (!form.hidden) {
+        if (activeZone) importZone.value = activeZone;
+        importZone.focus();
+      }
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const zone = importZone.value;
+      const files = Array.from(csvInput.files);
+      const previous = { ...selectedNames };
+      setBusy(true);
+      showStatus('Important CSV…');
+      try {
+        const uploads = await Promise.all(files.map(async file => ({
+          name: file.name.replace(/\.csv$/iu, '').trim(), text: await file.text(),
+        })));
+        google.script.run.withFailureHandler(onFailure).withSuccessHandler(data => {
+          csvInput.value = '';
+          form.hidden = true;
+          get('add').setAttribute('aria-expanded', 'false');
+          displayProfiles({ ...data, selected: { ...data.selected, ...previous, [zone]: uploads.at(-1).name } });
+          selectMapZone(zone);
+          showStatus(`CSV importats a ${zones[zone].label}: ${uploads.length}.`);
+        }).guardarLineasBikeLogic(zone, uploads);
+      } catch (error) {
+        onFailure(error);
+      }
+    });
+    get('add').disabled = true;
+    get('remove').disabled = true;
+    google.script.run.withFailureHandler(onFailure).withSuccessHandler(data => {
+      showStatus('');
+      displayProfiles(data);
+    }).cargarPerfilesBikeLogic();
+  </script>
+</body>
+</html>
