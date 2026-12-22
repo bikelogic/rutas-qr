@@ -57,6 +57,7 @@ docs/config.js
 # Caché y datos temporales
 # ===================================
 geocoding_cache.json
+geocoding_cache.json.lock
 *.cache
 *.tmp
 

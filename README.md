@@ -18,15 +18,15 @@ BikeLogic/
 │   ├── street_name_corrector.py # Corrección de nombres de calles
 │   └── bike.py              # Modelo de datos de bicicleta
 │
-├── web/                     # Aplicación web de escaneo de códigos
-│   └── index.html          # Escáner de códigos de barras
-│
 ├── data/                    # Datos y recursos
 │   └── carrers_SantCugat.csv  # Calles de Sant Cugat
 │
-├── docs/                    # Documentación
-│   ├── README.md           # Documentación original
-│   └── INSTALL.md          # Guía de instalación
+├── docs/                    # Webs de BikeLogic
+│   ├── index.html           # Página del escáner
+│   ├── scanner/             # JavaScript y CSS del escáner
+│   ├── reorder.html         # Página del editor de rutas
+│   ├── reorder/             # JavaScript, CSS, Apps Script y guía del editor
+│   └── runtime-config.js    # Configuración compartida por las dos páginas
 │
 ├── tests/                   # Tests (por añadir)
 │
@@ -66,23 +66,41 @@ cd src
 python main.py
 ```
 
+La salida habitual resume el lote. Para revisar cómo se han limpiado las direcciones, ejecuta `python main.py --diagnostico` en una consola privada. Si Google Maps falla o deniega las consultas, el programa conserva las rutas anteriores. Las direcciones para las que Google confirma que no hay resultado se escriben en la columna R.
+
+En `Hoja 1`, el nombre de la calle aparece en amarillo si Google devuelve una coincidencia parcial o una coordenada estimada. El gris indica que falta información sobre la precisión, como en la caché antigua. Estas paradas siguen en la ruta. El formato sigue a la dirección al reordenar y se actualiza al publicar un lote nuevo.
+
+La caché conserva `location_type` y `partial_match` cuando Google los devuelve. Las entradas anteriores con `dudosa` siguen manteniendo su aviso y se completan con los datos de Google cuando se renuevan.
+
+## Importar Excel desde Gmail
+
+El importador guarda las cinco columnas de los adjuntos en A:E de la plantilla de rutas. El primer Excel válido del día sustituye el lote anterior y los siguientes se añaden debajo. La [guía del importador de Gmail](docs/importer/SETUP.md) explica cómo probarlo en la copia y activar la revisión periódica.
+
+## Calcular las rutas en la nube
+
+El trabajo de Cloud Run ejecuta Python desde un botón privado del Sheets y conserva la caché entre cálculos. La [guía de despliegue](docs/cloud/SETUP.md) incluye los pasos para probarlo con una copia y preparar el botón del equipo.
+
 ## 📱 Escáner de Códigos de Barras
 
-La carpeta `web/` contiene una aplicación web móvil para escanear códigos de barras y buscarlos en Google Sheets.
+Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.
+
+La [guía de rutas privadas](docs/reorder/SETUP.md#5-cargar-rutas-privadas-desde-el-escáner) explica cómo conectar el escáner a la copia de rutas. La [guía de excesos privados](docs/scanner/EXCESS_SETUP.md) explica cómo probar el alta y el borrado en la copia de excesos.
 
 ### Deploy en GitHub Pages
 
 1. Sube el repositorio a GitHub
 2. Ve a Settings > Pages
-3. Selecciona la rama y carpeta `/web`
+3. Selecciona la rama y la carpeta `/docs`
 4. ¡Listo! Tendrás una URL pública
 
 ### Deploy en Netlify
 
-1. Arrastra la carpeta `web/` a [Netlify Drop](https://app.netlify.com/drop)
+1. Arrastra la carpeta `docs/` a [Netlify Drop](https://app.netlify.com/drop)
 2. O conecta el repositorio de GitHub para deploy automático
 
-Ver más detalles en [`web/README.md`](web/README.md) (si existe).
+### Acceso restringido al editor de rutas
+
+Abre `docs/reorder.html` para usar el editor de rutas. Lee y guarda las rutas con la cuenta de Google del usuario. La [guía del editor privado](docs/reorder/SETUP.md) explica cómo configurar el Sheet, el ejecutable de Apps Script y Live Server.
 
 ## 🛠️ Tecnologías
 
@@ -110,6 +128,8 @@ Edita `src/config.py` para configurar:
 - API Keys de Google Maps
 - Polígonos de zonas
 - Punto de depósito (inicio de rutas)
+
+La caché de coordenadas se guarda en `data/geocoding_cache.json` y se limpia al iniciar el procesamiento. Cada resultado caduca a los 30 días de su consulta. `fetched_at` se guarda como fecha ISO 8601 en UTC. Las marcas numéricas antiguas se convierten conservando el momento de la consulta. Las entradas sin fecha se reemplazan cuando se vuelva a consultar la dirección. Si ejecutas Python en otro entorno, puedes indicar un archivo en un volumen persistente con `BIKELOGIC_GEOCODING_CACHE_PATH`. Ese volumen debe admitir bloqueos de archivos y reemplazos atómicos.
 
 ## 📝 Licencia
 

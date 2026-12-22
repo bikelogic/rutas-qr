@@ -1,0 +1,12 @@
+{
+  "rule": [
+    {
+      "action": { "type": "Delete" },
+      "condition": {
+        "daysSinceCustomTime": 28,
+        "matchesPrefix": ["cache/geocoding/"],
+        "matchesSuffix": [".json"]
+      }
+    }
+  ]
+}

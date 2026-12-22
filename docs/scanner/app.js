@@ -1,12 +1,4 @@
-const RUNTIME_CFG = window.BIKELOGIC_CONFIG || {};
-
-// URL pública del Google Sheet en formato CSV (per mostrar les direccions ordenades)
-const SHEET_CSV_URL = (RUNTIME_CFG.SHEET_CSV_URL || '').trim();
-
-// ========== CONFIGURACIÓ API EXCESOS ==========
-const EXCESOS_API_URL = (RUNTIME_CFG.EXCESOS_API_URL || '').trim();
-
-let sheetData = [];
+let sheetData = null;
 let isScanning = false;
 let lastScannedCode = '';
 let scanHistory = [];
@@ -20,9 +12,7 @@ const REQUIRED_READS_OTHER = 3; // 3 lecturas para otros códigos
 const CODE_BUFFER_TIMEOUT = 2000;
 let bufferResetTimer = null;
 
-// Cargar datos del Google Sheets al iniciar
 document.addEventListener('DOMContentLoaded', () => {
-    loadSheetData();
     
     // Configurar event listeners para los botones principales
     document.getElementById('startBtn').addEventListener('click', startScanner);
@@ -56,253 +46,126 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function loadSheetData() {
     const statusEl = document.getElementById('status');
-
-    if (!SHEET_CSV_URL) {
-        statusEl.textContent = '❌ Falta configurar SHEET_CSV_URL a docs/runtime-config.js';
-        statusEl.className = 'status error';
-        return;
-    }
-
+    const refreshBtn = document.getElementById('refreshBtn');
+    const lastUpdate = document.getElementById('lastUpdate');
+    refreshBtn.disabled = true;
     statusEl.textContent = '⏳ Cargando datos de Google Sheets...';
     statusEl.className = 'status loading';
+    statusEl.style.color = '';
 
     try {
-        const response = await fetch(SHEET_CSV_URL);
-        if (!response.ok) {
-            throw new Error('Error al cargar el CSV');
-        }
-        const csvText = await response.text();
-        
-        // Debug: mostrar las primeras líneas del CSV
-        console.log('=== CSV RAW (primeras 500 chars) ===');
-        console.log(csvText.substring(0, 500));
-        
-        sheetData = parseCSV(csvText);
-        
-        statusEl.textContent = `✅ Datos cargados: ${sheetData.length} filas`;
+        sheetData = await scannerGoogle.loadRoutes();
+        statusEl.textContent = '✅ Rutas cargadas';
         statusEl.className = 'status success';
-        
-        document.getElementById('lastUpdate').textContent = 
-            `Última actualización: ${new Date().toLocaleString('es-ES')}`;
-        
-        console.log('=== DATOS PARSEADOS ===');
-        console.log('Total filas:', sheetData.length);
-        console.log('Primeras 5 filas:', sheetData.slice(0, 5));
-        
-        // Mostrar todos los valores únicos de la primera columna (para debug)
-        const col1Values = sheetData.map(row => row[0]).filter(v => v);
-        console.log('Valores columna 1:', col1Values.slice(0, 20));
-        
+        lastUpdate.textContent = `Última actualización: ${new Date().toLocaleString('es-ES')}`;
     } catch (error) {
-        console.error('Error cargando datos:', error);
-        statusEl.textContent = '❌ Error al cargar datos. Intenta recargar.';
+        sheetData = null;
+        scanHistory = [];
+        document.getElementById('historyList').innerHTML = '<div class="history-item history-empty">Sin escaneos todavía</div>';
+        document.getElementById('cellContent').replaceChildren();
+        document.getElementById('cellContent').style.display = 'none';
+        for (const id of ['scannedCode', 'rowNum', 'colNum']) document.getElementById(id).textContent = '-';
+        lastUpdate.textContent = 'Datos no cargados';
+        statusEl.textContent = '❌ ' + error.message;
         statusEl.className = 'status error';
+    } finally {
+        refreshBtn.disabled = false;
+        refreshBtn.querySelector('.btn-text').textContent = sheetData ? 'Recargar' : 'Conectar con Google';
+        document.getElementById('startBtn').disabled = isScanning || !sheetData;
+        document.getElementById('manualBtn').disabled = !sheetData;
     }
 }
 
-function parseCSV(csvText) {
-    const lines = csvText.split('\n');
-    const data = [];
-    
-    for (let i = 0; i < lines.length; i++) {
-        const row = parseCSVLine(lines[i]);
-        if (row.length > 0) {
-            data.push(row);
-        }
-    }
-    
-    return data;
-}
+// Columnas H, K, N y Q. La dirección está en la columna anterior.
+const ROUTE_ZONES = [
+    { codeColumn: 7, name: 'Fàbriques', color: '#6366f1' },
+    { codeColumn: 10, name: 'Centre', color: '#f59e0b' },
+    { codeColumn: 13, name: 'Mirasol', color: '#10b981' },
+    { codeColumn: 16, name: 'Altres', color: '#ef4444' },
+];
 
-function parseCSVLine(line) {
-    const result = [];
-    let current = '';
-    let inQuotes = false;
-    
-    for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        
-        if (char === '"') {
-            inQuotes = !inQuotes;
-        } else if (char === ',' && !inQuotes) {
-            result.push(current.trim());
-            current = '';
-        } else {
-            current += char;
+function findRoutePositions(barcode) {
+    const positions = [];
+    // La primera fila es la cabecera. La fila 2 corresponde a la posición 1.
+    for (let position = 1; position < sheetData.length; position++) {
+        const row = sheetData[position];
+        for (const zone of ROUTE_ZONES) {
+            const cell = row[zone.codeColumn];
+            if (typeof cell === 'string' && cell.split(',').some(code => code.trim() === barcode)) {
+                positions.push({
+                    position,
+                    zone,
+                    address: row[zone.codeColumn - 1]?.trim() || 'Dirección no disponible',
+                });
+            }
         }
     }
-    result.push(current.trim());
-    
-    return result;
+    return positions;
 }
 
 function searchInSheet(barcode) {
+    if (!sheetData) return false;
+    const code = barcode.trim();
+    const positions = /^\d{10}$/.test(code) ? findRoutePositions(code) : [];
     const scannedCodeEl = document.getElementById('scannedCode');
     const rowNumEl = document.getElementById('rowNum');
     const colNumEl = document.getElementById('colNum');
     const cellContentEl = document.getElementById('cellContent');
     const statusEl = document.getElementById('status');
-    
-    scannedCodeEl.textContent = barcode;
-    scannedCodeEl.className = 'value searching';
-    
-    // Normalizar el código de barras (quitar espacios, convertir a string)
-    const normalizedBarcode = barcode.toString().trim().toLowerCase();
-    
-    // Debug: mostrar qué estamos buscando
-    console.log('Buscando código:', barcode);
-    console.log('Código normalizado:', normalizedBarcode);
-    console.log('Total filas en datos:', sheetData.length);
-    
-    // Columnas de códigos de barras: H=7, K=10, N=13, Q=16 (índices 0-based)
-    const columnasCodigos = [7, 10, 13, 16]; // H, K, N, Q
-    // Columnas de direcciones: G=6, J=9, M=12, P=15
-    const columnasDirecciones = {
-        7: 6,   // H (códigos Indust) -> G (direcciones Indust)
-        10: 9,   // K (códigos Centre) -> J (direcciones Centre)
-        13: 12, // N (códigos Mirasol) -> M (direcciones Mirasol)
-        16: 15  // Q (códigos sin_zona) -> P (direcciones sin_zona)
-    };
-    const coloresColumnas = {
-        7: '#6366f1',   // H = Índigo (Indust/Fàbriques)
-        10: '#f59e0b',   // K = Ámbar (Centre)
-        13: '#10b981',  // N = Verde (Mirasol)
-        16: '#ef4444'   // Q = Rojo (sin_zona/Altres)
-    };
-    const nombresZonas = {
-        7: 'Fàbriques',
-        10: 'Centre',
-        13: 'Mirasol',
-        16: 'Altres'
-    };
-    
-    // Buscar solo en las columnas de códigos de barras (H, K, N, Q)
-    for (let rowIndex = 0; rowIndex < sheetData.length; rowIndex++) {
-        const row = sheetData[rowIndex];
-        
-        for (const colIndex of columnasCodigos) {
-            if (colIndex >= row.length) continue;
-            
-            const cellValue = row[colIndex].toString().trim();
-            if (!cellValue) continue;
-            
-            const normalizedCell = cellValue.toLowerCase();
-            
-            // Múltiples estrategias de búsqueda (el código puede estar separado por comas)
-            const codigos = normalizedCell.split(',').map(c => c.trim());
-            const encontrado = codigos.some(codigo => {
-                const exactMatch = codigo === normalizedBarcode;
-                const codigoContainsBarcode = codigo.includes(normalizedBarcode);
-                const barcodeContainsCodigo = normalizedBarcode.includes(codigo) && codigo.length > 3;
-                const numericMatch = parseInt(normalizedBarcode) === parseInt(codigo) && !isNaN(parseInt(normalizedBarcode));
-                return exactMatch || codigoContainsBarcode || barcodeContainsCodigo || numericMatch;
-            });
-            
-            if (encontrado) {
-                // ¡Encontrado! - Mostrar número de fila -1 (porque la fila 1 es cabecera)
-                const displayRow = rowIndex; // rowIndex ya es 0-based, la fila 2 del sheet es rowIndex 1
-                const displayCol = getColumnLetter(colIndex + 1);
-                const color = coloresColumnas[colIndex];
-                const zona = nombresZonas[colIndex];
-                
-                // Obtener la dirección de la columna correspondiente
-                const colDireccion = columnasDirecciones[colIndex];
-                const direccion = row[colDireccion] ? row[colDireccion].toString().trim() : 'Dirección no disponible';
-                
-                // Mostrar el número de fila con el color correspondiente
-                rowNumEl.textContent = displayRow;
-                rowNumEl.style.color = color;
-                colNumEl.textContent = zona;
-                colNumEl.style.color = color;
-                scannedCodeEl.className = 'value found';
-                scannedCodeEl.style.color = color;
-                
-                cellContentEl.innerHTML = `✅ <strong>${zona}</strong> - Posición ${displayRow}<div class="address-info">📍 ${direccion}</div>`;
-                cellContentEl.style.display = 'block';
-                cellContentEl.style.color = color;
-                
-                statusEl.textContent = `✅ ${zona} - Posición ${displayRow}`;
-                statusEl.className = 'status success';
-                statusEl.style.color = color;
-                
-                // Añadir al historial con la dirección
-                addToHistory(barcode, displayRow, zona, color, direccion);
-                
-                // Vibrar para feedback (patrón de éxito)
-                if (navigator.vibrate) {
-                    navigator.vibrate([100, 50, 100, 50, 200]);
-                }
-                
-                // Bloquear nuevos escaneos por 3 segundos para que se vea el resultado
-                isShowingResult = true;
-                setTimeout(() => {
-                    isShowingResult = false;
-                    statusEl.textContent = '🔍 Escaneando... Apunta al código de barras';
-                    statusEl.className = 'status success';
-                    statusEl.style.color = '';
-                }, 3000);
-                
-                console.log('¡Encontrado en fila', displayRow, 'zona', zona);
-                return true;
-            }
-        }
-    }
-    
-    // No encontrado - Mostrar debug info
-    console.log('No encontrado. Mostrando primeras 5 filas de datos:');
-    sheetData.slice(0, 5).forEach((row, i) => {
-        console.log(`Fila ${i + 1}:`, row);
-    });
-    
-    rowNumEl.textContent = '-';
-    rowNumEl.style.color = '';
-    colNumEl.textContent = '-';
-    colNumEl.style.color = '';
-    scannedCodeEl.className = 'value not-found';
-    scannedCodeEl.style.color = '';
-    cellContentEl.innerHTML = `❌ Código "${barcode}" no encontrado<br><small>Datos cargados: ${sheetData.length} filas</small>`;
+
+    const found = positions.length === 1;
+    scannedCodeEl.textContent = code;
     cellContentEl.style.display = 'block';
-    cellContentEl.style.color = '';
-    
-    statusEl.textContent = `❌ Código no encontrado`;
-    statusEl.className = 'status error';
-    statusEl.style.color = '';
-    
-    // NO agregar al historial cuando no se encuentra
-    
-    // Vibrar para feedback (patrón de error)
-    if (navigator.vibrate) {
-        navigator.vibrate([200, 100, 200]);
+    const color = found ? positions[0].zone.color : '';
+    for (const element of [rowNumEl, colNumEl, scannedCodeEl, cellContentEl, statusEl]) {
+        element.style.color = color;
     }
-    
-    // Bloquear nuevos escaneos por 3 segundos
+    if (found) {
+        const [{ position, zone, address }] = positions;
+        rowNumEl.textContent = position;
+        colNumEl.textContent = zone.name;
+        scannedCodeEl.className = 'value found';
+        const zoneLabel = document.createElement('strong');
+        zoneLabel.textContent = zone.name;
+        const addressLabel = document.createElement('div');
+        addressLabel.className = 'address-info';
+        addressLabel.textContent = '📍 ' + address;
+        cellContentEl.replaceChildren('✅ ', zoneLabel, ` - Posición ${position}`, addressLabel);
+        statusEl.textContent = `✅ ${zone.name} - Posición ${position}`;
+        statusEl.className = 'status success';
+        addToHistory(code, position, zone.name, zone.color, address);
+        navigator.vibrate?.([100, 50, 100, 50, 200]);
+    } else {
+        rowNumEl.textContent = '-';
+        colNumEl.textContent = '-';
+        scannedCodeEl.className = 'value not-found';
+        const details = document.createElement('small');
+        if (positions.length > 1) {
+            statusEl.textContent = '⚠️ Código en varias posiciones';
+            details.textContent = positions.map(({ zone, position }) => `${zone.name} - Posición ${position}`).join(', ');
+        } else {
+            statusEl.textContent = '❌ Código no encontrado';
+            details.textContent = `Datos cargados: ${sheetData.length} filas`;
+        }
+        cellContentEl.replaceChildren(statusEl.textContent, document.createElement('br'), details);
+        statusEl.className = 'status error';
+        navigator.vibrate?.([200, 100, 200]);
+    }
+
+    // Bloquear nuevos escaneos por 3 segundos para que se vea el resultado
     isShowingResult = true;
     setTimeout(() => {
         isShowingResult = false;
+        if (!sheetData || !isScanning) return;
         statusEl.textContent = '🔍 Escaneando... Apunta al código de barras';
         statusEl.className = 'status success';
+        statusEl.style.color = '';
     }, 3000);
-    
-    return false;
-}
-
-function getColumnLetter(colNum) {
-    let letter = '';
-    while (colNum > 0) {
-        const remainder = (colNum - 1) % 26;
-        letter = String.fromCharCode(65 + remainder) + letter;
-        colNum = Math.floor((colNum - 1) / 26);
-    }
-    return letter;
+    return found;
 }
 
 function addToHistory(code, row, zona, color = '#00ff88', direccion = '') {
     const historyList = document.getElementById('historyList');
-    
-    // Limpiar mensaje inicial si es el primer escaneo
-    if (scanHistory.length === 0) {
-        historyList.innerHTML = '';
-    }
     
     scanHistory.unshift({ code, row, zona, color, direccion, time: new Date() });
     
@@ -312,19 +175,22 @@ function addToHistory(code, row, zona, color = '#00ff88', direccion = '') {
     }
     
     // Renderizar historial - solo mostrar encontrados
-    historyList.innerHTML = scanHistory.map(item => `
-        <div class="history-item">
-            <div>
-                <div class="code" style="font-weight: 600; margin-bottom: 4px;">${item.code}</div>
-                <div style="font-size: 0.85rem; opacity: 0.8;">${item.direccion}</div>
-            </div>
-            <span class="pos" style="color: ${item.color}; font-weight: 600;">${item.zona} - ${item.row}</span>
-        </div>
-    `).join('');
+    const entries = scanHistory.map(item => {
+        const entry = document.createElement('div');
+        entry.className = 'history-item';
+        entry.innerHTML = '<div><div class="code"></div><div class="history-address"></div></div><span class="pos"></span>';
+        entry.querySelector('.code').textContent = item.code;
+        entry.querySelector('.history-address').textContent = item.direccion;
+        const position = entry.querySelector('.pos');
+        position.textContent = `${item.zona} - ${item.row}`;
+        position.style.color = item.color;
+        return entry;
+    });
+    historyList.replaceChildren(...entries);
 }
 
 function startScanner() {
-    if (isScanning) return;
+    if (isScanning || !sheetData) return;
     
     const statusEl = document.getElementById('status');
     statusEl.textContent = '📷 Iniciando cámara...';
@@ -371,8 +237,7 @@ function startScanner() {
         setTimeout(() => {
             initTorchSupport();
         }, 500);
-    }).catch((err) => {
-        console.error('Error iniciando cámara:', err);
+    }).catch(() => {
         statusEl.textContent = '❌ Error al acceder a la cámara. Permite el acceso.';
         statusEl.className = 'status error';
     });
@@ -384,47 +249,31 @@ function initTorchSupport() {
         const videoElement = document.querySelector('#interactive video');
         if (videoElement && videoElement.srcObject) {
             videoTrack = videoElement.srcObject.getVideoTracks()[0];
-            
             if (videoTrack) {
-                const capabilities = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
-                console.log('Track de video obtenido:', videoTrack.label);
-                console.log('Capacidades:', JSON.stringify(capabilities));
-                
-                // Habilitar botón de linterna
                 document.getElementById('torchBtn').disabled = false;
-                
-                if (capabilities.torch) {
-                    console.log('✅ Linterna soportada');
-                } else {
-                    console.log('⚠️ Torch no reportado en capacidades');
-                }
             }
         } else {
-            console.log('Video element no encontrado, reintentando...');
             setTimeout(initTorchSupport, 300);
         }
-    } catch (err) {
-        console.error('Error inicializando linterna:', err);
+    } catch {
+        console.warn('No se pudo preparar la linterna.');
     }
 }
 
 function onScanSuccess(decodedText, decodedResult) {
     // Evitar escaneos mientras se muestra el resultado
-    if (isShowingResult) return;
+    if (isShowingResult || !sheetData) return;
     
-    // Limpiar código
-    const cleanCode = decodedText.replace(/[^0-9A-Za-z]/g, '');
+    const cleanCode = decodedText.trim();
     
     // Solo aceptar códigos de exactamente 10 dígitos numéricos
     const is10Digits = /^\d{10}$/.test(cleanCode);
     
     if (!is10Digits) {
         // Ignorar códigos que no sean exactamente 10 dígitos
-        console.log(`Código ignorado: ${cleanCode} (longitud: ${cleanCode.length}, debe ser 10 dígitos)`);
         return;
     }
     
-    console.log(`Detectado: ${cleanCode} (${cleanCode.length} chars, válido)`);
     
     // Procesar código válido de 10 dígitos
     addToCodeBuffer(cleanCode, true);
@@ -462,7 +311,6 @@ function addToCodeBuffer(code, is10Digits) {
         const threshold = isThisCode10Digits ? REQUIRED_READS_10_DIGITS : REQUIRED_READS_OTHER;
         
         if (count >= threshold && detectedCode !== lastScannedCode) {
-            console.log(`✅ Código validado: ${detectedCode} (${count}/${threshold} lecturas)`);
             
             lastScannedCode = detectedCode;
             codeBuffer = [];
@@ -490,10 +338,9 @@ function addToCodeBuffer(code, is10Digits) {
     
     bufferResetTimer = setTimeout(() => {
         if (codeBuffer.length > 0) {
-            console.log('Buffer reseteado');
             codeBuffer = [];
             const statusEl = document.getElementById('status');
-            if (!isShowingResult) {
+            if (!isShowingResult && sheetData) {
                 statusEl.textContent = '🔍 Escaneando... Apunta al código de barras';
             }
         }
@@ -514,7 +361,7 @@ function stopScanner() {
         isScanning = false;
         html5QrCode = null;
         
-        document.getElementById('startBtn').disabled = false;
+        document.getElementById('startBtn').disabled = !sheetData;
         document.getElementById('stopBtn').disabled = true;
         document.getElementById('torchBtn').disabled = true;
         document.getElementById('torchBtn').classList.remove('torch-on');
@@ -523,8 +370,10 @@ function stopScanner() {
         const statusEl = document.getElementById('status');
         statusEl.textContent = 'Cámara detenida. Presiona "Iniciar Cámara" para continuar.';
         statusEl.className = 'status';
-    }).catch(err => {
-        console.error('Error deteniendo cámara:', err);
+    }).catch(() => {
+        const statusEl = document.getElementById('status');
+        statusEl.textContent = '❌ No se pudo detener la cámara. Vuelve a intentarlo.';
+        statusEl.className = 'status error';
     });
 }
 
@@ -533,10 +382,7 @@ let isTorchOn = false;
 let videoTrack = null;
 
 async function toggleTorch() {
-    if (!isScanning) {
-        console.log('Cámara no activa');
-        return;
-    }
+    if (!isScanning) return;
     
     const torchBtn = document.getElementById('torchBtn');
     
@@ -549,7 +395,7 @@ async function toggleTorch() {
     }
     
     if (!videoTrack) {
-        console.error('No se pudo obtener el track de video');
+        console.warn('La cámara no está disponible para usar la linterna.');
         return;
     }
     
@@ -557,7 +403,6 @@ async function toggleTorch() {
         // Toggle el estado
         const newTorchState = !isTorchOn;
         
-        console.log('Intentando poner linterna:', newTorchState);
         
         // Aplicar el constraint
         await videoTrack.applyConstraints({
@@ -566,16 +411,10 @@ async function toggleTorch() {
         
         isTorchOn = newTorchState;
         torchBtn.classList.toggle('torch-on', isTorchOn);
-        console.log('✅ Linterna:', isTorchOn ? 'ENCENDIDA' : 'APAGADA');
-        
-    } catch (err) {
-        console.error('Error controlando linterna:', err.name, err.message);
-        
-        // Verificar capacidades
-        if (videoTrack.getCapabilities) {
-            const caps = videoTrack.getCapabilities();
-            console.log('Capacidades torch:', caps.torch);
-        }
+    } catch {
+        const statusEl = document.getElementById('status');
+        statusEl.textContent = '⚠️ No se pudo cambiar el estado de la linterna.';
+        statusEl.className = 'status error';
     }
 }
 
@@ -630,7 +469,6 @@ function submitManualCode() {
     closeManualInput();
     
     // Buscar el código
-    console.log('Búsqueda manual:', code);
     searchInSheet(code);
 }
 
@@ -659,6 +497,7 @@ document.addEventListener('click', (e) => {
 
 let excesoHtml5QrCode = null;
 let excesoScanning = false;
+let excesoOperationPending = false;
 let excesoData = {
     barcode: '',
     pcs: '',
@@ -673,6 +512,7 @@ function openExcesoModal() {
 }
 
 function closeExcesoModal() {
+    if (excesoOperationPending) return;
     const modal = document.getElementById('excesoModal');
     modal.style.display = 'none';
     stopExcesoScanner();
@@ -769,8 +609,11 @@ async function startExcesoScanner() {
             () => {} // Ignorar errores de escaneo
         );
         excesoScanning = true;
-    } catch (err) {
-        console.error('Error iniciando escáner exceso:', err);
+    } catch {
+        const resultEl = document.getElementById('excesoBarcodeResult');
+        resultEl.textContent = '❌ No es pot obrir la càmera. Revisa els permisos o introdueix el codi manualment.';
+        resultEl.className = 'barcode-result error';
+        resultEl.style.display = 'block';
         document.getElementById('excesoScanBtn').style.display = 'block';
         document.getElementById('excesoStopBtn').style.display = 'none';
     }
@@ -781,8 +624,8 @@ async function stopExcesoScanner() {
     
     try {
         await excesoHtml5QrCode.stop();
-    } catch (e) {
-        console.log('Error parando escáner:', e);
+    } catch {
+        console.warn('No se pudo detener la cámara del formulario de excesos.');
     }
     
     excesoScanning = false;
@@ -793,6 +636,7 @@ async function stopExcesoScanner() {
 }
 
 async function searchExcesoBarcode() {
+    if (excesoOperationPending) return;
     const barcode = document.getElementById('excesoBarcode').value.trim();
     const resultEl = document.getElementById('excesoBarcodeResult');
     
@@ -820,12 +664,12 @@ async function searchExcesoBarcode() {
     resultEl.className = 'barcode-result loading';
     resultEl.style.display = 'block';
     
-    // Buscar localment al CSV ja carregat (columna A=codi, B=PCS, C=Customer)
+    // Buscar a les rutes carregades (columna A=codi, B=PCS, C=Customer)
     const result = searchBarcodeInLocalData(barcode);
     
     if (result.found) {
         // Codi trobat localment
-        excesoData.barcode = result.barcode;
+        excesoData.barcode = barcode;
         excesoData.pcs = result.pcs;
         excesoData.customer = result.customer;
         
@@ -833,7 +677,7 @@ async function searchExcesoBarcode() {
         resultEl.className = 'barcode-result success';
         
         // Mostrar pas 2 amb dades trobades
-        document.getElementById('excesoFoundCode').textContent = result.barcode;
+        document.getElementById('excesoFoundCode').textContent = barcode;
         document.getElementById('excesoFoundPcs').textContent = result.pcs || '-';
         document.getElementById('excesoFoundCustomer').textContent = result.customer || '-';
         
@@ -877,7 +721,7 @@ async function searchExcesoBarcode() {
 }
 
 /**
- * Busca un codi de barres a les dades locals (CSV carregat)
+ * Busca un codi de barres a les rutes carregades
  * Columna A (índex 0) = Codi de barres
  * Columna B (índex 1) = PCS
  * Columna C (índex 2) = Customer
@@ -927,6 +771,7 @@ function searchBarcodeInLocalData(barcode) {
 }
 
 async function submitExceso() {
+    if (excesoOperationPending) return;
     const peso = document.getElementById('excesoPeso').value;
     const largo = document.getElementById('excesoLargo').value;
     const ancho = document.getElementById('excesoAncho').value;
@@ -934,7 +779,7 @@ async function submitExceso() {
     const statusEl = document.getElementById('excesoStatus');
     
     // Si los campos manuales están visibles, validarlos y usarlos
-    const manualFieldsVisible = document.getElementById('excesoManualFields').style.display !== 'none';
+    const manualFieldsVisible = getComputedStyle(document.getElementById('excesoManualFields')).display !== 'none';
     if (manualFieldsVisible) {
         const manualPcs = document.getElementById('excesoManualPcs').value.trim();
         const manualCustomer = document.getElementById('excesoManualCustomer').value.trim();
@@ -959,75 +804,13 @@ async function submitExceso() {
         return;
     }
     
-    statusEl.textContent = '⏳ Afegint excés...';
-    statusEl.className = 'exceso-status loading';
-    statusEl.style.display = 'block';
-
-    if (!EXCESOS_API_URL) {
-        statusEl.textContent = '❌ Falta EXCESOS_API_URL a docs/runtime-config.js';
-        statusEl.className = 'exceso-status error';
-        return;
-    }
-    
-    // Deshabilitar botón mientras se envía
-    document.getElementById('excesoSubmitBtn').disabled = true;
-    
-    try {
-        // Usar FormData per evitar problemes de CORS amb Google Apps Script
-        const formData = new URLSearchParams();
-        formData.append('action', 'addExceso');
-        formData.append('barcode', excesoData.barcode);
-        formData.append('pcs', excesoData.pcs);
-        formData.append('customer', excesoData.customer);
-        formData.append('tipo', excesoData.tipo);
-        formData.append('peso', peso);
-        formData.append('largo', largo);
-        formData.append('ancho', ancho);
-        formData.append('alto', alto);
-        
-        const response = await fetch(EXCESOS_API_URL, {
-            method: 'POST',
-            body: formData
-        });
-        
-        const responseText = await response.text();
-        console.log('Resposta del servidor:', responseText);
-        
-        let result;
-        try {
-            result = JSON.parse(responseText);
-        } catch (parseError) {
-            console.error('Error parsejant JSON:', parseError);
-            statusEl.textContent = `❌ Error: Resposta no vàlida del servidor`;
-            statusEl.className = 'exceso-status error';
-            document.getElementById('excesoSubmitBtn').disabled = false;
-            return;
-        }
-        
-        if (result.success) {
-            statusEl.textContent = `✅ ${result.message}`;
-            statusEl.className = 'exceso-status success';
-            
-            // Vibrar éxito
-            if (navigator.vibrate) {
-                navigator.vibrate([100, 50, 100, 50, 200]);
-            }
-            
-            // Cerrar modal después de 2 segundos
-            setTimeout(() => {
-                closeExcesoModal();
-            }, 2000);
-        } else {
-            statusEl.textContent = `❌ ${result.error || 'Error desconegut'}`;
-            statusEl.className = 'exceso-status error';
-            document.getElementById('excesoSubmitBtn').disabled = false;
-        }
-    } catch (error) {
-        console.error('Error enviando exceso:', error);
-        statusEl.textContent = '❌ Error de connexió';
-        statusEl.className = 'exceso-status error';
-        document.getElementById('excesoSubmitBtn').disabled = false;
-    }
+    await updateExcess(
+        { action: 'addExceso', ...excesoData, peso, largo, ancho, alto },
+        statusEl,
+        document.getElementById('excesoSubmitBtn'),
+        'Afegint excés…',
+        closeExcesoModal,
+    );
 }
 
 // Manejar Enter en el input de exceso
@@ -1063,6 +846,7 @@ function openDeleteExcesoModal() {
 }
 
 function closeDeleteExcesoModal() {
+    if (excesoOperationPending) return;
     const modal = document.getElementById('deleteExcesoModal');
     modal.style.display = 'none';
     stopDeleteExcesoScanner();
@@ -1115,8 +899,11 @@ async function startDeleteExcesoScanner() {
             () => {} // Ignorar errores de escaneo
         );
         deleteExcesoScanning = true;
-    } catch (err) {
-        console.error('Error iniciando escáner borrar exceso:', err);
+    } catch {
+        const statusEl = document.getElementById('deleteExcesoStatus');
+        statusEl.textContent = '❌ No es pot obrir la càmera. Revisa els permisos o introdueix el codi manualment.';
+        statusEl.className = 'exceso-status error';
+        statusEl.style.display = 'block';
         document.getElementById('deleteExcesoScanBtn').style.display = 'block';
         document.getElementById('deleteExcesoStopBtn').style.display = 'none';
     }
@@ -1127,8 +914,8 @@ async function stopDeleteExcesoScanner() {
     
     try {
         await deleteExcesoHtml5QrCode.stop();
-    } catch (e) {
-        console.log('Error parando escáner:', e);
+    } catch {
+        console.warn('No se pudo detener la cámara al borrar el exceso.');
     }
     
     deleteExcesoScanning = false;
@@ -1139,6 +926,7 @@ async function stopDeleteExcesoScanner() {
 }
 
 function confirmDeleteExceso() {
+    if (excesoOperationPending) return;
     const barcode = document.getElementById('deleteExcesoBarcode').value.trim();
     const statusEl = document.getElementById('deleteExcesoStatus');
     
@@ -1177,77 +965,39 @@ function confirmDeleteExceso() {
 }
 
 async function executeDeleteExceso() {
-    if (!deleteExcesoBarcode) {
-        return;
-    }
-    
-    const statusEl = document.getElementById('deleteExcesoStatus');
-    const submitBtn = document.getElementById('deleteExcesoSubmitBtn');
-    
-    statusEl.textContent = '⏳ Esborrant excés...';
+    if (!deleteExcesoBarcode) return;
+    await updateExcess(
+        { action: 'deleteExceso', barcode: deleteExcesoBarcode },
+        document.getElementById('deleteExcesoStatus'),
+        document.getElementById('deleteExcesoSubmitBtn'),
+        'Esborrant excés…',
+        closeDeleteExcesoModal,
+    );
+}
+
+async function updateExcess(request, statusEl, submitBtn, message, closeModal) {
+    if (excesoOperationPending) return;
+    excesoOperationPending = true;
+    statusEl.textContent = '⏳ ' + message;
     statusEl.className = 'exceso-status loading';
     statusEl.style.display = 'block';
     submitBtn.disabled = true;
 
-    if (!EXCESOS_API_URL) {
-        statusEl.textContent = '❌ Falta EXCESOS_API_URL a docs/runtime-config.js';
-        statusEl.className = 'exceso-status error';
-        submitBtn.disabled = false;
-        return;
-    }
-    
     try {
-        const formData = new URLSearchParams();
-        formData.append('action', 'deleteExceso');
-        formData.append('barcode', deleteExcesoBarcode);
-        
-        const response = await fetch(EXCESOS_API_URL, {
-            method: 'POST',
-            body: formData
-        });
-        
-        const responseText = await response.text();
-        console.log('Resposta del servidor (delete):', responseText);
-        
-        let result;
-        try {
-            result = JSON.parse(responseText);
-        } catch (parseError) {
-            console.error('Error parsejant JSON:', parseError);
-            statusEl.textContent = '❌ Error: Resposta no vàlida del servidor';
-            statusEl.className = 'exceso-status error';
-            submitBtn.disabled = false;
-            return;
-        }
-        
-        if (result.success) {
-            statusEl.textContent = `✅ ${result.message}`;
-            statusEl.className = 'exceso-status success';
-            
-            // Vibrar éxito
-            if (navigator.vibrate) {
-                navigator.vibrate([100, 50, 100, 50, 200]);
-            }
-            
-            // Cerrar modal después de 2 segundos
-            setTimeout(() => {
-                closeDeleteExcesoModal();
-            }, 2000);
-        } else {
-            statusEl.textContent = `❌ ${result.error || 'Error desconegut'}`;
-            statusEl.className = 'exceso-status error';
-            submitBtn.disabled = false;
-            
-            // Vibrar error
-            if (navigator.vibrate) {
-                navigator.vibrate([200, 100, 200]);
-            }
-        }
+        const result = await scannerGoogle.updateExcess(request);
+        statusEl.textContent = '✅ ' + result.message;
+        statusEl.className = 'exceso-status success';
+        navigator.vibrate?.([100, 50, 100, 50, 200]);
+        setTimeout(() => {
+            if (statusEl.style.display === 'block' && statusEl.className === 'exceso-status success') closeModal();
+        }, 2000);
     } catch (error) {
-        console.error('Error borrando exceso:', error);
-        statusEl.textContent = '❌ Error de connexió';
+        statusEl.textContent = '❌ ' + error.message;
         statusEl.className = 'exceso-status error';
         submitBtn.disabled = false;
+        if (request.action === 'deleteExceso') navigator.vibrate?.([200, 100, 200]);
+    } finally {
+        excesoOperationPending = false;
     }
 }
 

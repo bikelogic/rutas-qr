@@ -70,7 +70,8 @@ def _cargar_modelo():
         
         print(f"  📦 Cargando modelo IA (para direcciones nuevas)...")
         
-        _tokenizer = T5Tokenizer.from_pretrained("t5-small")
+        tokenizer_path = os.environ.get('BIKELOGIC_TOKENIZER_PATH', 't5-small')
+        _tokenizer = T5Tokenizer.from_pretrained(tokenizer_path)
         _model = T5ForConditionalGeneration.from_pretrained(str(model_path))
         
         device = "cuda" if torch.cuda.is_available() else "cpu"
