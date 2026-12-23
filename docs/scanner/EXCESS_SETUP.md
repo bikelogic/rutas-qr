@@ -1,5 +1,7 @@
 # Probar los excesos privados con Live Server
 
+> Configuración anterior con OAuth. Para las webs actuales, sigue la [guía pública de GitHub Pages](../PUBLIC_SETUP.md).
+
 El escáner pide autorización de Google al añadir o borrar un exceso. La prueba usa las pestañas mensuales de una copia privada del documento de excesos. La búsqueda de rutas y el autocompletado de piezas y cliente usan la [lectura privada del reordenador](../reorder/SETUP.md#5-cargar-rutas-privadas-desde-el-escáner).
 
 ## 1. Preparar la copia en Google Sheets

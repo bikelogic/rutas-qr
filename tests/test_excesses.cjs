@@ -6,8 +6,6 @@ const vm = require('node:vm');
 
 const scanner = path.join(__dirname, '..', 'docs', 'scanner');
 const server = fs.readFileSync(path.join(scanner, 'apps_script_excesses.js'), 'utf8');
-const client = fs.readFileSync(path.join(scanner, 'google-client.js'), 'utf8');
-const googleAuth = fs.readFileSync(path.join(scanner, '..', 'google-auth.js'), 'utf8');
 const scannerApp = fs.readFileSync(path.join(scanner, 'app.js'), 'utf8');
 const barcode = '0012345678';
 const add = {
@@ -65,8 +63,9 @@ const serverCases = [
         sheets: [{ ...current, codes: [barcode, 12345678] }] },
 ];
 
-for (const scenario of serverCases) {
-    test('Apps Script ' + scenario.name, () => {
+const publicCases = serverCases.filter(scenario => scenario.ok).map(scenario => ({ ...scenario, webApp: true, email: '' }));
+for (const scenario of [...serverCases, ...publicCases]) {
+    test((scenario.webApp ? 'Aplicación web pública ' : 'Apps Script ') + scenario.name, () => {
         const account = 'editor@example.test';
         const opened = [];
         const batches = [];
@@ -87,7 +86,14 @@ for (const scenario of serverCases) {
         const context = vm.createContext({
             request: scenario.request,
             console,
-            Session: { getActiveUser: () => ({ getEmail: () => scenario.email ?? account }) },
+            Session: { getActiveUser: () => {
+                assert.equal(Boolean(scenario.webApp), false);
+                return { getEmail: () => scenario.email ?? account };
+            } },
+            ContentService: {
+                createTextOutput: content => ({ setMimeType: () => JSON.parse(content) }),
+                MimeType: { JSON: 'json' },
+            },
             PropertiesService: { getScriptProperties: () => ({
                 getProperty: key => ({ EXCESOS_ALLOWED_EMAIL: scenario.allowed ?? account,
                     EXCESOS_SPREADSHEET_ID: 'copy-id' })[key],
@@ -110,7 +116,8 @@ for (const scenario of serverCases) {
             } },
         });
         vm.runInContext(server, context);
-        const result = vm.runInContext('manageExcess(request)', context);
+        const handler = scenario.webApp ? 'doPost({postData: {contents: JSON.stringify(request)}})' : 'manageExcess(request)';
+        const result = vm.runInContext(handler, context);
         assert.equal(result.ok, scenario.ok);
         assert.equal(result.status, scenario.status);
         assert.equal(result.sheet, scenario.sheet);
@@ -164,138 +171,8 @@ for (const scenario of serverCases) {
     });
 }
 
-const browserActions = [
-    { action: add, call: 'scannerGoogle.updateExcess(action)', functionName: 'manageExcess', deployment: 'excess-deployment' },
-    { action: remove, call: 'scannerGoogle.updateExcess(action)', functionName: 'manageExcess', deployment: 'excess-deployment' },
-    { action: { action: 'loadScanner' }, call: 'scannerGoogle.loadRoutes()', functionName: 'reorderRoutes', deployment: 'route-deployment' },
-];
-
-const browserCases = browserActions.flatMap(operation => [
-    { ...operation, granted: true },
-    { ...operation, granted: false, error: /Connexió amb Google incompleta/ },
-]);
-browserCases.push(
-    { ...browserActions[2], granted: true, failure: { status: 'forbidden', message: 'Compte denegat' },
-        error: /Compte denegat/ },
-    { ...browserActions[2], granted: true, failure: { message: 'Cal enviar les quatre zones i el seu ordre original.' },
-        error: /…ployment.*loadScanner/ },
-    { ...browserActions[2], granted: false, popupError: 'popup_closed', error: /finestra de Google s’ha tancat/ },
-    { ...browserActions[2], granted: false, popupError: 'popup_failed_to_open', error: /Permet les finestres emergents/ },
-    { ...browserActions[2], granted: true, networkError: true, error: /contactar amb Apps Script/ },
-    { ...browserActions[2], granted: true, http: 429, error: /limitat les peticions/ },
-);
-
-for (const scenario of browserCases) {
-    const { action, call, functionName, deployment, granted } = scenario;
-    const outcome = scenario.error ? scenario.error.source : 'permisos concedidos';
-    test(`el escáner valida el acceso a ${action.action} (${outcome})`, async () => {
-        const requests = [];
-        let prompts = 0;
-        const context = vm.createContext({
-            action,
-            window: {
-                BIKELOGIC_CONFIG: {
-                    EXCESOS_GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
-                    EXCESOS_SCRIPT_DEPLOYMENT_ID: 'excess-deployment',
-                    REORDER_GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
-                    REORDER_SCRIPT_DEPLOYMENT_ID: 'route-deployment',
-                },
-                google: { accounts: { oauth2: {
-                    initTokenClient: options => ({
-                        requestAccessToken() {
-                            prompts++;
-                            if (scenario.popupError) options.error_callback({ type: scenario.popupError });
-                            else options.callback({ access_token: 'test-token', expires_in: 3600 });
-                        },
-                    }),
-                    hasGrantedAllScopes: () => granted,
-                } } },
-            },
-            fetch: async (url, options) => {
-                assert.equal(options.headers.Authorization, 'Bearer test-token');
-                requests.push({ url, body: JSON.parse(options.body) });
-                if (scenario.networkError) throw new Error('simulated network error');
-                if (scenario.http) return { ok: false, status: scenario.http };
-                const result = scenario.failure
-                    ? { ok: false, ...scenario.failure }
-                    : { ok: true, rows: [[barcode]] };
-                return { ok: true, json: async () => ({ done: true, response: { result } }) };
-            },
-        });
-        vm.runInContext(googleAuth, context);
-        vm.runInContext(client, context);
-        const response = vm.runInContext(call, context);
-        if (scenario.error) await assert.rejects(response, scenario.error);
-        else if (functionName === 'reorderRoutes') assert.deepEqual(await response, [[barcode]]);
-        else assert.equal((await response).ok, true);
-        assert.deepEqual(requests, granted ? [{
-            url: `https://script.googleapis.com/v1/scripts/${deployment}:run`,
-            body: { function: functionName, parameters: [action] },
-        }] : []);
-        if (functionName === 'reorderRoutes' && !scenario.error) {
-            await vm.runInContext("scannerGoogle.updateExcess({ action: 'deleteExceso' })", context);
-            assert.equal(requests[1].body.function, 'manageExcess');
-            assert.equal(prompts, 1);
-        }
-    });
-}
-
-test('el escáner recuerda la conexión al reabrir y al caducar sin persistir el token', async () => {
-    const stored = new Map();
-    const prompts = [];
-    let responseStatus = 200;
-    function openPage() {
-        const context = vm.createContext({
-            window: {
-                BIKELOGIC_CONFIG: {
-                    REORDER_GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
-                    REORDER_SCRIPT_DEPLOYMENT_ID: 'route-deployment',
-                },
-                localStorage: {
-                    getItem: key => stored.get(key),
-                    setItem: (key, value) => stored.set(key, value),
-                    removeItem: key => stored.delete(key),
-                },
-                google: { accounts: { oauth2: {
-                    initTokenClient: options => ({
-                        requestAccessToken({ prompt }) {
-                            prompts.push(prompt);
-                            options.callback({ access_token: 'test-token', expires_in: 3600 });
-                        },
-                    }),
-                    hasGrantedAllScopes: () => true,
-                } } },
-            },
-            fetch: async () => ({
-                ok: responseStatus === 200,
-                status: responseStatus,
-                json: async () => ({ done: true, response: { result: { ok: true, rows: [] } } }),
-            }),
-        });
-        vm.runInContext(googleAuth, context);
-        vm.runInContext(client, context);
-        return () => vm.runInContext('scannerGoogle.loadRoutes()', context);
-    }
-
-    await openPage()();
-    assert.deepEqual([...stored.values()], ['1']);
-    const loadAgain = openPage();
-    await loadAgain();
-    responseStatus = 401;
-    await assert.rejects(loadAgain(), /sessió de Google ja no és vàlida/);
-    responseStatus = 200;
-    await loadAgain();
-    assert.deepEqual(prompts, ['select_account', '', '']);
-
-    responseStatus = 403;
-    await assert.rejects(loadAgain(), /denegat l’accés/);
-    responseStatus = 200;
-    await loadAgain();
-    assert.equal(prompts.at(-1), 'select_account');
-});
-
 for (const allowed of [true, false]) {
-    test(`el escáner habilita la búsqueda privada solo si se cargan las rutas (${allowed})`, async () => {
+    test(`el escáner habilita la búsqueda solo si se cargan las rutas (${allowed})`, async () => {
         const listeners = new Map();
         const elements = new Map();
         const route = [barcode, '2', 'Client'];
@@ -317,17 +194,19 @@ for (const allowed of [true, false]) {
                     return elements.get(id);
                 },
             },
-            scannerGoogle: { async loadRoutes() {
+            async callAppsScript(key, data) {
                 loads++;
-                if (!allowed) throw new Error('Compte denegat');
-                return [['HWB', 'PCS', 'CUSTOMER'], route];
-            } },
+                assert.equal(key, 'REORDER_WEB_APP_URL');
+                assert.equal(data.action, 'loadScanner');
+                if (!allowed) return { ok: false, message: 'Full no disponible' };
+                return { ok: true, rows: [['HWB', 'PCS', 'CUSTOMER'], route] };
+            },
         });
         vm.runInContext(scannerApp, context);
         listeners.get('DOMContentLoaded')();
-        assert.equal(loads, 0);
-        await listeners.get('refreshBtn-click')();
         assert.equal(loads, 1);
+        await listeners.get('refreshBtn-click')();
+        assert.equal(loads, 2);
         assert.equal(elements.get('startBtn').disabled, !allowed);
         assert.equal(elements.get('manualBtn').disabled, !allowed);
         assert.equal(vm.runInContext(`searchBarcodeInLocalData('${barcode}').found`, context), allowed);

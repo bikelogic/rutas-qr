@@ -1,8 +1,3 @@
-// ─── CONFIG ────────────────────────────────────────────────────────────────
-const RUNTIME_CFG = window.BIKELOGIC_CONFIG || {};
-const OAUTH_CLIENT_ID = (RUNTIME_CFG.REORDER_GOOGLE_CLIENT_ID || '').trim();
-const SCRIPT_DEPLOYMENT_ID = (RUNTIME_CFG.REORDER_SCRIPT_DEPLOYMENT_ID || '').trim();
-
 const ZONES = [
     { id: 'fabriques', name: 'Fàbriques', color: '#6366f1' },
     { id: 'centre',    name: 'Centre',    color: '#f59e0b' },
@@ -18,81 +13,12 @@ let dirty = false;
 let saving = false;
 let loading = false;
 let conflict = false;
-let googleToken = null;
-let connecting = false;
 
 function setStatus(icon, text, type) {
     document.getElementById('status-icon').textContent = icon;
     document.getElementById('status-text').textContent  = text;
     const bar = document.getElementById('status-bar');
     bar.className = type || '';
-}
-
-async function connectGoogle() {
-    if (connecting || saving || loading) return;
-    if (!OAUTH_CLIENT_ID || !SCRIPT_DEPLOYMENT_ID) {
-        setStatus('❌', 'Falta configurar el client OAuth i el desplegament del reordenador.', 'error');
-        return;
-    }
-    connecting = true;
-    updateControls();
-    try {
-        googleToken = await bikeGoogleAuth.requestToken(OAUTH_CLIENT_ID);
-        setTimeout(updateControls, Math.max(0, googleToken.expiresAt - Date.now()));
-    } catch (error) {
-        setStatus('❌', error.message, 'error');
-        return;
-    } finally {
-        connecting = false;
-        updateControls();
-    }
-    if (dirty) {
-        setStatus('ℹ️', 'Google connectat. Tens canvis pendents de desar.', '');
-    } else {
-        await loadData();
-    }
-}
-
-async function runReorder(request) {
-    if (!googleToken || googleToken.expiresAt <= Date.now()) {
-        googleToken = null;
-        throw new Error('Torna a connectar amb Google.');
-    }
-    const response = await fetch(
-        `https://script.googleapis.com/v1/scripts/${encodeURIComponent(SCRIPT_DEPLOYMENT_ID)}:run`,
-        {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${googleToken.value}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ function: 'reorderRoutes', parameters: [request] }),
-        },
-    ).catch(() => {
-        throw new Error('No s’ha pogut contactar amb Apps Script. Revisa la connexió i torna-ho a provar.');
-    });
-    if (response.status === 401) {
-        googleToken = null;
-        throw new Error('La sessió ha caducat. Torna a connectar amb Google.');
-    }
-    if (response.status === 403) {
-        throw new Error('Google ha denegat l’accés (HTTP 403). Revisa el compte i el desplegament.');
-    }
-    if (response.status === 429) {
-        throw new Error('Google ha limitat les peticions (HTTP 429). Torna-ho a provar més tard.');
-    }
-    if (!response.ok) {
-        throw new Error(`Google ha rebutjat la petició (HTTP ${response.status}). Revisa l’accés i el desplegament.`);
-    }
-    const operation = await response.json().catch(() => null);
-    const result = operation?.response?.result;
-    if (operation?.done !== true || operation.error || typeof result?.ok !== 'boolean') {
-        throw new Error('Apps Script no ha confirmat l’operació.');
-    }
-    if (result.status === 'forbidden') {
-        googleToken = null;
-        bikeGoogleAuth.forget(OAUTH_CLIENT_ID);
-        throw new Error(result.message || 'Aquest compte no té accés al reordenador.');
-    }
-    if (result.ok) bikeGoogleAuth.remember(OAUTH_CLIENT_ID);
-    return result;
 }
 
 // Render a barcode SVG inline; returns empty string on failure
@@ -346,12 +272,9 @@ function syncStateFromDOM() {
 let saveTimer = null;
 
 function updateControls() {
-    const busy = connecting || saving || loading;
-    if (googleToken && googleToken.expiresAt <= Date.now()) googleToken = null;
-    document.getElementById('connectBtn').disabled = busy || Boolean(googleToken);
-    document.getElementById('disconnectBtn').disabled = busy || (!googleToken && !baseZones);
-    document.getElementById('reloadBtn').disabled = busy || !googleToken;
-    document.getElementById('retrySaveBtn').disabled = busy || !dirty || conflict || !googleToken;
+    const busy = saving || loading;
+    document.getElementById('reloadBtn').disabled = busy;
+    document.getElementById('retrySaveBtn').disabled = busy || !baseZones || !dirty || conflict;
 }
 
 function snapshotZones() {
@@ -386,7 +309,7 @@ async function saveToSheet() {
 
     let confirmed = false;
     try {
-        const result = await runReorder(payload);
+        const result = await callAppsScript('REORDER_WEB_APP_URL', payload);
         if (result?.ok === true && result.status === 'saved') {
             baseZones = zones;
             confirmed = true;
@@ -408,7 +331,7 @@ async function saveToSheet() {
 
 // ─── DATA LOAD ─────────────────────────────────────────────────────────────
 async function loadData() {
-    if (saving || loading || !googleToken) return;
+    if (saving || loading) return;
     if (dirty && !confirm('Hi ha canvis sense desar. Vols recarregar el full?')) return;
     clearTimeout(saveTimer);
     setStatus('⏳', 'Carregant dades de Google Sheets…', 'loading');
@@ -419,7 +342,7 @@ async function loadData() {
     board.inert = true;
 
     try {
-        const result = await runReorder({ action: 'loadReorder' });
+        const result = await callAppsScript('REORDER_WEB_APP_URL', { action: 'loadReorder' });
         if (!result.ok) throw new Error(result.message || 'No s’han pogut carregar les rutes.');
         if (!ZONES.every(({ id }) => Array.isArray(result.zones?.[id]))) {
             throw new Error('La resposta de les rutes és incompleta.');
@@ -512,42 +435,9 @@ function downloadCSV() {
     URL.revokeObjectURL(url);
 }
 
-function disconnectGoogle() {
-    if (connecting || saving || loading) return;
-    if (dirty && !confirm('Hi ha canvis sense desar. Vols desconnectar?')) return;
-    clearTimeout(saveTimer);
-    googleToken = null;
-    bikeGoogleAuth.forget(OAUTH_CLIENT_ID);
-    baseZones = null;
-    zoneItems = {};
-    dirty = false;
-    conflict = false;
-    ZONES.forEach(({ id }) => {
-        const list = document.getElementById(`list-${id}`);
-        if (list) Sortable.get(list)?.destroy();
-    });
-    document.getElementById('board').replaceChildren();
-    document.getElementById('exportBtn').disabled = true;
-    document.getElementById('copyBtn').disabled = true;
-    document.getElementById('exportModal').style.display = 'none';
-    document.getElementById('csvOutput').value = '';
-    document.getElementById('barcodeModal').classList.remove('visible');
-    document.getElementById('barcodeModalBody').replaceChildren();
-    document.getElementById('barcodeModalTitle').textContent = 'Codi de Barres';
-    closeDeleteConfirmModal();
-    document.getElementById('deleteConfirmMessage').textContent = '';
-    showSaveIndicator('hidden', '');
-    setStatus('', 'Connecta amb Google per obrir les rutes.', '');
-    updateControls();
-}
-
 // ─── EVENTS ────────────────────────────────────────────────────────────────
-document.getElementById('connectBtn').addEventListener('click', connectGoogle);
-document.getElementById('disconnectBtn').addEventListener('click', disconnectGoogle);
 document.getElementById('reloadBtn').addEventListener('click', loadData);
 document.getElementById('retrySaveBtn').addEventListener('click', saveToSheet);
-window.addEventListener('focus', updateControls);
-window.addEventListener('pageshow', updateControls);
 window.addEventListener('beforeunload', event => {
     if (dirty || saving) {
         event.preventDefault();
@@ -633,3 +523,4 @@ document.getElementById('deleteConfirmModal').addEventListener('click', function
 
 // ─── INIT ──────────────────────────────────────────────────────────────────
 updateControls();
+document.addEventListener('DOMContentLoaded', loadData);

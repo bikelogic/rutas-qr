@@ -7,7 +7,8 @@ const vm = require('node:vm');
 const reorder = path.join(__dirname, '..', 'docs', 'reorder');
 const server = fs.readFileSync(path.join(reorder, 'apps_script_reorder_addition.js'), 'utf8');
 const editor = fs.readFileSync(path.join(reorder, 'app.js'), 'utf8');
-const googleAuth = fs.readFileSync(path.join(reorder, '..', 'google-auth.js'), 'utf8');
+const client = fs.readFileSync(path.join(reorder, '..', 'apps-script-client.js'), 'utf8');
+const url = 'https://script.google.com/macros/s/test-routes/exec';
 
 function zones(address) {
     return {
@@ -17,12 +18,19 @@ function zones(address) {
 }
 
 function runServer({ current, base, changes, action = 'saveReorder', email = 'editor@example.test',
-                     allowed = 'editor@example.test', available = true, failedWrite = false, scannerRows }) {
+                     allowed = 'editor@example.test', available = true, failedWrite = false, scannerRows, webApp = false }) {
     const calls = [];
     const writes = [];
     const context = vm.createContext({
         console: { error() {} },
-        Session: { getActiveUser: () => ({ getEmail: () => email }) },
+        Session: { getActiveUser: () => {
+            assert.equal(webApp, false);
+            return { getEmail: () => email };
+        } },
+        ContentService: {
+            createTextOutput: content => ({ setMimeType: () => JSON.parse(content) }),
+            MimeType: { JSON: 'json' },
+        },
         LockService: {
             getScriptLock: () => ({
                 tryLock() { calls.push('lock'); return available; },
@@ -69,7 +77,8 @@ function runServer({ current, base, changes, action = 'saveReorder', email = 'ed
         request: { action, base, zones: changes },
     });
     vm.runInContext(server, context);
-    return { response: vm.runInContext('reorderRoutes(request)', context), calls, writes };
+    const handler = webApp ? 'doPost({postData: {contents: JSON.stringify(request)}})' : 'reorderRoutes(request)';
+    return { response: vm.runInContext(handler, context), calls, writes };
 }
 
 const serverCases = [
@@ -106,6 +115,14 @@ const serverCases = [
     { name: 'el escáner admite una hoja sin rutas', action: 'loadScanner',
         ok: true, calls: ['open'], scannerRows: [], expectedRows: [] },
 ];
+serverCases.push(
+    { name: 'guarda por la aplicación web sin identidad', webApp: true, email: '',
+        base: zones('A'), changes: zones('B'), ok: true, status: 'saved', calls: ['open', 'lock', 'read', 'write', 'release'] },
+    { name: 'carga el escáner por la aplicación web sin identidad', webApp: true, email: '',
+        action: 'loadScanner', scannerRows: [], expectedRows: [], ok: true, calls: ['open'] },
+    { name: 'rechaza una acción desconocida antes de abrir el Sheet', webApp: true,
+        action: 'deleteExceso', ok: false, calls: [] },
+);
 
 for (const scenario of serverCases) {
     test('Apps Script ' + scenario.name, () => {
@@ -131,39 +148,26 @@ for (const scenario of serverCases) {
 function browser() {
     const elements = new Map();
     const context = vm.createContext({
-        document: { getElementById(id) {
+        document: { addEventListener() {}, getElementById(id) {
             if (!elements.has(id)) elements.set(id, { addEventListener() {} });
             return elements.get(id);
         } },
-        window: { addEventListener() {}, BIKELOGIC_CONFIG: {
-            REORDER_GOOGLE_CLIENT_ID: 'test.apps.googleusercontent.com',
-            REORDER_SCRIPT_DEPLOYMENT_ID: 'test-deployment',
-        } },
+        window: { addEventListener() {}, BIKELOGIC_CONFIG: { REORDER_WEB_APP_URL: url } },
         clearTimeout() {},
         setTimeout() {},
         original: zones('A'),
         edit: zones('B'),
     });
-    vm.runInContext(googleAuth, context);
+    vm.runInContext(client, context);
     vm.runInContext(editor, context);
     vm.runInContext(`
         syncStateFromDOM = () => {};
         baseZones = original;
         zoneItems = edit;
         dirty = true;
-        googleToken = { value: 'test-token', expiresAt: Date.now() + 60000 };
     `, context);
     return { context, elements };
 }
-
-test('el reordenador permite reconectar al caducar y conserva el orden pendiente', () => {
-    const { context, elements } = browser();
-    vm.runInContext('googleToken.expiresAt = Date.now() - 1; updateControls();', context);
-    assert.equal(elements.get('connectBtn').disabled, false);
-    assert.equal(elements.get('retrySaveBtn').disabled, true);
-    assert.equal(vm.runInContext('dirty', context), true);
-    assert.equal(vm.runInContext('zoneItems.altres[0].addr', context), 'B');
-});
 
 const responseCases = [
     { name: 'confirma la escritura', body: { ok: true, status: 'saved' }, saved: true },
@@ -171,21 +175,21 @@ const responseCases = [
     { name: 'devuelve un error', body: { ok: false } },
     { name: 'devuelve una respuesta sin confirmación', body: { ok: true } },
     { name: 'falla la conexión', networkError: true, message: /contactar amb Apps Script/ },
-    { name: 'rechaza una sesión caducada', httpStatus: 401, disconnected: true },
-    { name: 'deniega el acceso', httpStatus: 403, message: /denegat l’accés/ },
+    { name: 'requiere autenticar en un despliegue mal configurado', httpStatus: 401, message: /desplegament|web app/ },
+    { name: 'deniega el acceso', httpStatus: 403, message: /web app/ },
     { name: 'limita las peticiones', httpStatus: 429, message: /limitat les peticions/ },
-    { name: 'deniega el acceso al usuario', body: { ok: false, status: 'forbidden' }, disconnected: true },
 ];
 
 for (const scenario of responseCases) {
     test('el editor conserva el estado cuando el servidor ' + scenario.name, async () => {
         const { context, elements } = browser();
-        context.fetch = async (url, options) => {
-            assert.equal(url, 'https://script.googleapis.com/v1/scripts/test-deployment:run');
-            assert.equal(options.headers.Authorization, 'Bearer test-token');
+        context.fetch = async (target, options) => {
+            assert.equal(target, url);
+            assert.equal(options.credentials, 'omit');
+            assert.equal(options.headers.Authorization, undefined);
             if (scenario.networkError) throw new Error('Red no disponible');
             if (scenario.httpStatus) return { ok: false, status: scenario.httpStatus };
-            return { ok: true, json: async () => ({ done: true, response: { result: scenario.body } }) };
+            return { ok: true, json: async () => scenario.body };
         };
         await vm.runInContext('saveToSheet()', context);
         assert.equal(elements.get('save-indicator').className, scenario.saved ? 'saved' : 'save-error');
@@ -194,7 +198,7 @@ for (const scenario of responseCases) {
         assert.equal(vm.runInContext('conflict', context), Boolean(scenario.conflict));
         assert.equal(vm.runInContext('zoneItems.altres[0].addr', context), 'B');
         assert.equal(vm.runInContext('baseZones.altres[0].addr', context), scenario.saved ? 'B' : 'A');
-        assert.equal(vm.runInContext('googleToken === null', context), Boolean(scenario.disconnected));
+        assert.equal(elements.get('retrySaveBtn').disabled, Boolean(scenario.saved || scenario.conflict));
     });
 }
 
@@ -204,12 +208,12 @@ test('el segundo guardado espera la confirmación y usa el primer orden guardado
     let confirmSave;
     context.fetch = (_url, options) => {
         const request = JSON.parse(options.body);
-        assert.equal(request.function, 'reorderRoutes');
-        requests.push(request.parameters[0]);
+        assert.equal(request.action, 'saveReorder');
+        requests.push(request);
         return new Promise(resolve => {
             confirmSave = () => resolve({
                 ok: true,
-                json: async () => ({ done: true, response: { result: { ok: true, status: 'saved' } } }),
+                json: async () => ({ ok: true, status: 'saved' }),
             });
         });
     };
@@ -225,26 +229,3 @@ test('el segundo guardado espera la confirmación y usa el primer orden guardado
     confirmSave();
     await second;
 });
-
-for (const [name, token, calls] of [
-    ['sin credenciales', null, 0],
-    ['con credenciales caducadas', { value: 'old-token', expiresAt: 0 }, 0],
-    ['con credenciales vigentes', { value: 'current-token', expiresAt: Date.now() + 60000 }, 1],
-]) {
-    test('lectura del Sheet ' + name, async () => {
-        const { context } = browser();
-        context.token = token;
-        let sent = 0;
-        context.fetch = async (_url, options) => {
-            sent++;
-            assert.equal(options.headers.Authorization, 'Bearer current-token');
-            assert.deepEqual(JSON.parse(options.body).parameters, [{ action: 'loadReorder' }]);
-            return { ok: true, json: async () => ({ done: true, response: { result: { ok: true, zones: zones('A') } } }) };
-        };
-        vm.runInContext('googleToken = token;', context);
-        const request = vm.runInContext("runReorder({ action: 'loadReorder' })", context);
-        if (calls) assert.equal((await request).zones.altres[0].addr, 'A');
-        else await assert.rejects(request, /Torna a connectar/);
-        assert.equal(sent, calls);
-    });
-}

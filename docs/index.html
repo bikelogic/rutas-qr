@@ -22,7 +22,7 @@
             <button class="manual-btn" id="manualBtn" disabled><span class="btn-icon">⌨️</span><span class="btn-text"> Manual</span></button>
             <button class="exceso-btn" id="excesoBtn"><span class="btn-icon">⚖️</span><span class="btn-text"> Exceso</span></button>
             <button class="delete-exceso-btn" id="deleteExcesoBtn"><span class="btn-icon">🗑️</span><span class="btn-text"> Esborrar</span></button>
-            <button class="refresh-btn" id="refreshBtn"><span class="btn-icon">🔄</span><span class="btn-text">Conectar con Google</span></button>
+            <button class="refresh-btn" id="refreshBtn"><span class="btn-icon">🔄</span><span class="btn-text">Recargar rutas</span></button>
         </div>
 
         <!-- Modal para entrada manual -->
@@ -175,7 +175,7 @@
             </div>
         </div>
 
-        <div id="status" class="status" role="status">Conecta con Google para cargar las rutas.</div>
+        <div id="status" class="status" role="status">Cargando rutas…</div>
 
         <div class="result-box">
             <h3>📊 Código Escaneado</h3>
@@ -211,10 +211,8 @@
 
     <!-- html5-qrcode - Biblioteca más precisa para códigos de barras (usa ZXing) -->
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script src="https://accounts.google.com/gsi/client" async></script>
     <script src="runtime-config.js"></script>
-    <script src="google-auth.js"></script>
-    <script src="scanner/google-client.js"></script>
+    <script src="apps-script-client.js"></script>
     <script src="scanner/app.js"></script>
 </body>
 </html>
