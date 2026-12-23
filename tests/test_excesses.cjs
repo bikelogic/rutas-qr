@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const scanner = path.join(__dirname, '..', 'docs', 'scanner');
 const server = fs.readFileSync(path.join(scanner, 'apps_script_excesses.js'), 'utf8');
 const client = fs.readFileSync(path.join(scanner, 'google-client.js'), 'utf8');
+const googleAuth = fs.readFileSync(path.join(scanner, '..', 'google-auth.js'), 'utf8');
 const scannerApp = fs.readFileSync(path.join(scanner, 'app.js'), 'utf8');
 const barcode = '0012345678';
 const add = {
@@ -221,6 +222,7 @@ for (const scenario of browserCases) {
                 return { ok: true, json: async () => ({ done: true, response: { result } }) };
             },
         });
+        vm.runInContext(googleAuth, context);
         vm.runInContext(client, context);
         const response = vm.runInContext(call, context);
         if (scenario.error) await assert.rejects(response, scenario.error);
@@ -237,6 +239,60 @@ for (const scenario of browserCases) {
         }
     });
 }
+
+test('el escáner recuerda la conexión al reabrir y al caducar sin persistir el token', async () => {
+    const stored = new Map();
+    const prompts = [];
+    let responseStatus = 200;
+    function openPage() {
+        const context = vm.createContext({
+            window: {
+                BIKELOGIC_CONFIG: {
+                    REORDER_GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
+                    REORDER_SCRIPT_DEPLOYMENT_ID: 'route-deployment',
+                },
+                localStorage: {
+                    getItem: key => stored.get(key),
+                    setItem: (key, value) => stored.set(key, value),
+                    removeItem: key => stored.delete(key),
+                },
+                google: { accounts: { oauth2: {
+                    initTokenClient: options => ({
+                        requestAccessToken({ prompt }) {
+                            prompts.push(prompt);
+                            options.callback({ access_token: 'test-token', expires_in: 3600 });
+                        },
+                    }),
+                    hasGrantedAllScopes: () => true,
+                } } },
+            },
+            fetch: async () => ({
+                ok: responseStatus === 200,
+                status: responseStatus,
+                json: async () => ({ done: true, response: { result: { ok: true, rows: [] } } }),
+            }),
+        });
+        vm.runInContext(googleAuth, context);
+        vm.runInContext(client, context);
+        return () => vm.runInContext('scannerGoogle.loadRoutes()', context);
+    }
+
+    await openPage()();
+    assert.deepEqual([...stored.values()], ['1']);
+    const loadAgain = openPage();
+    await loadAgain();
+    responseStatus = 401;
+    await assert.rejects(loadAgain(), /sessió de Google ja no és vàlida/);
+    responseStatus = 200;
+    await loadAgain();
+    assert.deepEqual(prompts, ['select_account', '', '']);
+
+    responseStatus = 403;
+    await assert.rejects(loadAgain(), /denegat l’accés/);
+    responseStatus = 200;
+    await loadAgain();
+    assert.equal(prompts.at(-1), 'select_account');
+});
 
 for (const allowed of [true, false]) {
     test(`el escáner habilita la búsqueda privada solo si se cargan las rutas (${allowed})`, async () => {

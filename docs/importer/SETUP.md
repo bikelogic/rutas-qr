@@ -47,18 +47,18 @@ Si un adjunto da error, el registro identifica si el fallo ocurrió al descargar
 
 1. En Gmail, crea una etiqueta `BikeLogic-Importar`. Crea un filtro con la dirección del remitente, el asunto habitual si lo conoces y la condición **Contiene archivos adjuntos**. En la acción del filtro selecciona **Aplicar la etiqueta → BikeLogic-Importar**. Deja desmarcada la opción de aplicar el filtro a conversaciones anteriores. [Crear un filtro en Gmail](https://support.google.com/mail/answer/6579?hl=es)
 2. En Apps Script, configura `IMPORT_GMAIL_LABEL` con `BikeLogic-Importar` y `IMPORT_SPREADSHEET_ID` con el documento de rutas que usa Python. La referencia de Python está en `SPREADSHEET_ID` dentro de `src/config.py`. Si durante las pruebas cambiaste `IMPORT_START_DAY`, pon la fecha de puesta en marcha en formato `AAAA-MM-DD` para empezar desde ese día.
-3. En **Editor**, selecciona `activarImportacionAutomaticaBikeLogic` y pulsa **Ejecutar** una vez con la cuenta que recibe los Excel. Acepta los permisos si Google los solicita. Si ya tenías una versión anterior, vuelve a ejecutar esta activación después de actualizar `Código.gs`. Se retirarán los activadores anteriores de importación de la misma cuenta en este proyecto. Si activas entre las 09:00 y las 11:00, se consulta Gmail en esa misma ejecución y se instala `revisarImportacionAgendadaBikeLogic` como activador recurrente. Fuera de ese horario se prepara la próxima apertura. [Activadores de tiempo de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable#time-driven_triggers)
+3. En **Editor**, selecciona `activarImportacionAutomaticaBikeLogic` y pulsa **Ejecutar** una vez con la cuenta que recibe los Excel. Acepta los permisos si Google los solicita. Si ya tenías una versión anterior, vuelve a ejecutar esta activación después de actualizar `Código.gs`. Se retirarán los activadores anteriores de importación de la misma cuenta en este proyecto. Si activas de lunes a viernes entre las 09:00 y las 10:59, se consulta Gmail en esa misma ejecución y se instala `revisarImportacionAgendadaBikeLogic` como activador recurrente. A las 11:00 puede hacerse la última consulta. Fuera de ese horario se prepara la próxima apertura. [Activadores de tiempo de Apps Script](https://developers.google.com/apps-script/guides/triggers/installable#time-driven_triggers)
 4. Abre **Importación Gmail** en el Sheets. La pestaña muestra la fecha del último lote, la fecha y hora de importación y el nombre del archivo. Al activarla en un documento con importaciones anteriores, se recupera la fecha del último lote de sus metadatos. La hora y el nombre empiezan a registrarse con el siguiente Excel importado.
 5. Si hoy ya llegó un correo que quieres importar, aplícale la etiqueta `BikeLogic-Importar` a mano. El activador se ejecuta con la cuenta que lo creó, aunque el ordenador esté apagado. Para pausarlo, abre **Activadores** y elimina `abrirImportacionProgramadaBikeLogic`, `recuperarAperturaImportacionBikeLogic` y, si figura, `revisarImportacionAgendadaBikeLogic`, cuando termine cualquier revisión en curso.
 
 ### Horario de consulta automática
 
-| Hora de Madrid | Hasta el primer Excel válido del día | Después del primer Excel |
-| --- | --- | --- |
-| 09:00 a 09:45 | Cada 5 min | Cada 10 min |
-| 09:45 a 10:30 | Cada minuto | Cada 5 min |
-| 10:30 a 11:00 | Cada 5 min | Cada 10 min |
+| Hora de Madrid, de lunes a viernes | Frecuencia |
+| --- | --- |
+| 09:00–09:45 | Cada 5 minutos |
+| 09:45–10:45 | Cada minuto |
+| 10:45–11:00 | Cada 5 minutos |
 
-La apertura se solicita para las 09:00 y tiene un respaldo diario alrededor de las 09:15. Cualquiera de las dos puede iniciar las consultas recurrentes. El activador recurrente se ajusta al cruzar una franja o al importar el primer Excel. Una revisión que falle deja la recurrencia activa. Apps Script controla la hora real de cada ejecución, por lo que un cambio de franja se aplica al llegar la siguiente revisión. Al cerrar la mañana se retira la recurrencia. Si ese último activador llega pasado el cierre, solo se desactiva sin leer Gmail. Para procesar un correo fuera de horario, puedes ejecutar `importarAdjuntosBikeLogic` a mano.
+La frecuencia depende de la hora y se mantiene después del primer Excel. Apps Script aplica el cambio de franja en la primera revisión que ejecuta tras cruzar el límite. El viernes, la siguiente apertura se programa para el lunes. El respaldo diario de las 09:15 termina el sábado y el domingo antes de consultar Gmail. Para procesar un correo fuera de horario, puedes ejecutar `importarAdjuntosBikeLogic` a mano.
 
 La automatización prepara las columnas de entrada. Ejecuta `python main.py` para limpiar direcciones, calcular coordenadas y publicar el orden de las rutas.

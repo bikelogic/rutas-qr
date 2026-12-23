@@ -36,6 +36,8 @@ Rellena `REORDER_GOOGLE_CLIENT_ID` y `REORDER_SCRIPT_DEPLOYMENT_ID` en [runtime-
 
 Abre `docs/reorder.html` con **Open with Live Server**. Pulsa **Connectar amb Google**, elige una cuenta autorizada y acepta los permisos. En la copia de prueba, mueve dos direcciones y comprueba que aparece **Canvis desats** y que el orden cambia en `Hoja 1`. Desde una segunda pestaña abierta con el orden anterior, intenta guardar otro cambio para comprobar el aviso de conflicto.
 
+Tras el primer acceso autorizado, el navegador recuerda que ya te conectaste a BikeLogic. Al volver a abrir la web o si caduca el permiso, pulsa **Connectar amb Google** para aprovechar la sesión abierta en Google. El botón **Desconnectar** borra esa preferencia. Google puede pedir que confirmes la cuenta. [Renovación de permisos en Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model)
+
 ## 5. Cargar rutas privadas desde el escáner
 
 1. En el proyecto de Apps Script del reordenador, pega la última versión de [apps_script_reorder_addition.js](apps_script_reorder_addition.js). Comprueba que `REORDER_SPREADSHEET_ID` sea el ID de la **copia de rutas** y que `REORDER_ALLOWED_EMAILS` contenga la cuenta de prueba. En el documento, esa cuenta necesita acceso para abrirlo y permiso de edición si también guarda cambios desde el reordenador.

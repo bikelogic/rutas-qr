@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const reorder = path.join(__dirname, '..', 'docs', 'reorder');
 const server = fs.readFileSync(path.join(reorder, 'apps_script_reorder_addition.js'), 'utf8');
 const editor = fs.readFileSync(path.join(reorder, 'app.js'), 'utf8');
+const googleAuth = fs.readFileSync(path.join(reorder, '..', 'google-auth.js'), 'utf8');
 
 function zones(address) {
     return {
@@ -143,6 +144,7 @@ function browser() {
         original: zones('A'),
         edit: zones('B'),
     });
+    vm.runInContext(googleAuth, context);
     vm.runInContext(editor, context);
     vm.runInContext(`
         syncStateFromDOM = () => {};
@@ -153,6 +155,15 @@ function browser() {
     `, context);
     return { context, elements };
 }
+
+test('el reordenador permite reconectar al caducar y conserva el orden pendiente', () => {
+    const { context, elements } = browser();
+    vm.runInContext('googleToken.expiresAt = Date.now() - 1; updateControls();', context);
+    assert.equal(elements.get('connectBtn').disabled, false);
+    assert.equal(elements.get('retrySaveBtn').disabled, true);
+    assert.equal(vm.runInContext('dirty', context), true);
+    assert.equal(vm.runInContext('zoneItems.altres[0].addr', context), 'B');
+});
 
 const responseCases = [
     { name: 'confirma la escritura', body: { ok: true, status: 'saved' }, saved: true },

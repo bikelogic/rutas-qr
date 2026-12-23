@@ -2,10 +2,6 @@
 const RUNTIME_CFG = window.BIKELOGIC_CONFIG || {};
 const OAUTH_CLIENT_ID = (RUNTIME_CFG.REORDER_GOOGLE_CLIENT_ID || '').trim();
 const SCRIPT_DEPLOYMENT_ID = (RUNTIME_CFG.REORDER_SCRIPT_DEPLOYMENT_ID || '').trim();
-const REORDER_SCOPES = [
-    'https://www.googleapis.com/auth/spreadsheets',
-    'https://www.googleapis.com/auth/userinfo.email',
-];
 
 const ZONES = [
     { id: 'fabriques', name: 'Fàbriques', color: '#6366f1' },
@@ -32,53 +28,28 @@ function setStatus(icon, text, type) {
     bar.className = type || '';
 }
 
-function connectGoogle() {
+async function connectGoogle() {
+    if (connecting || saving || loading) return;
     if (!OAUTH_CLIENT_ID || !SCRIPT_DEPLOYMENT_ID) {
         setStatus('❌', 'Falta configurar el client OAuth i el desplegament del reordenador.', 'error');
         return;
     }
-    const oauth = window.google?.accounts?.oauth2;
-    if (!oauth) {
-        setStatus('❌', 'No s’ha pogut carregar la connexió amb Google. Torna-ho a provar.', 'error');
-        return;
-    }
     connecting = true;
     updateControls();
-    const connectionFailed = ({ type } = {}) => {
+    try {
+        googleToken = await bikeGoogleAuth.requestToken(OAUTH_CLIENT_ID);
+        setTimeout(updateControls, Math.max(0, googleToken.expiresAt - Date.now()));
+    } catch (error) {
+        setStatus('❌', error.message, 'error');
+        return;
+    } finally {
         connecting = false;
         updateControls();
-        const messages = {
-            popup_failed_to_open: 'El navegador no ha pogut obrir la finestra de Google. Permet les finestres emergents i torna-ho a provar.',
-            popup_closed: 'La finestra de Google s’ha tancat abans d’acabar la connexió.',
-        };
-        setStatus('❌', messages[type] || 'Connexió amb Google incompleta. Revisa els permisos i torna-ho a provar.', 'error');
-    };
-    try {
-        oauth.initTokenClient({
-            client_id: OAUTH_CLIENT_ID,
-            scope: REORDER_SCOPES.join(' '),
-            include_granted_scopes: false,
-            error_callback: connectionFailed,
-            callback(result) {
-                if (!result.access_token || !oauth.hasGrantedAllScopes(result, ...REORDER_SCOPES)) {
-                    connectionFailed();
-                    return;
-                }
-                googleToken = {
-                    value: result.access_token,
-                    expiresAt: Date.now() + Number(result.expires_in) * 1000,
-                };
-                connecting = false;
-                updateControls();
-                if (dirty) {
-                    setStatus('ℹ️', 'Google connectat. Tens canvis pendents de desar.', '');
-                } else {
-                    loadData();
-                }
-            },
-        }).requestAccessToken({ prompt: 'select_account' });
-    } catch {
-        connectionFailed();
+    }
+    if (dirty) {
+        setStatus('ℹ️', 'Google connectat. Tens canvis pendents de desar.', '');
+    } else {
+        await loadData();
     }
 }
 
@@ -117,8 +88,10 @@ async function runReorder(request) {
     }
     if (result.status === 'forbidden') {
         googleToken = null;
+        bikeGoogleAuth.forget(OAUTH_CLIENT_ID);
         throw new Error(result.message || 'Aquest compte no té accés al reordenador.');
     }
+    if (result.ok) bikeGoogleAuth.remember(OAUTH_CLIENT_ID);
     return result;
 }
 
@@ -374,8 +347,8 @@ let saveTimer = null;
 
 function updateControls() {
     const busy = connecting || saving || loading;
-    const connected = googleToken && googleToken.expiresAt > Date.now();
-    document.getElementById('connectBtn').disabled = busy || Boolean(connected);
+    if (googleToken && googleToken.expiresAt <= Date.now()) googleToken = null;
+    document.getElementById('connectBtn').disabled = busy || Boolean(googleToken);
     document.getElementById('disconnectBtn').disabled = busy || (!googleToken && !baseZones);
     document.getElementById('reloadBtn').disabled = busy || !googleToken;
     document.getElementById('retrySaveBtn').disabled = busy || !dirty || conflict || !googleToken;
@@ -544,6 +517,7 @@ function disconnectGoogle() {
     if (dirty && !confirm('Hi ha canvis sense desar. Vols desconnectar?')) return;
     clearTimeout(saveTimer);
     googleToken = null;
+    bikeGoogleAuth.forget(OAUTH_CLIENT_ID);
     baseZones = null;
     zoneItems = {};
     dirty = false;
@@ -572,6 +546,8 @@ document.getElementById('connectBtn').addEventListener('click', connectGoogle);
 document.getElementById('disconnectBtn').addEventListener('click', disconnectGoogle);
 document.getElementById('reloadBtn').addEventListener('click', loadData);
 document.getElementById('retrySaveBtn').addEventListener('click', saveToSheet);
+window.addEventListener('focus', updateControls);
+window.addEventListener('pageshow', updateControls);
 window.addEventListener('beforeunload', event => {
     if (dirty || saving) {
         event.preventDefault();

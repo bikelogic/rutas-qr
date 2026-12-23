@@ -268,7 +268,7 @@ const scheduledOpening = at => ({ handler: openingHandler, at: new Date(at).toIS
 test('la activación migra el activador anterior, se puede repetir y conserva otros activadores', () => {
     const otherTrigger = { handler: 'otroProceso', minutes: 5 };
     const google = fakeGoogle({
-        now: '2026-12-20T08:55:00+01:00',
+        now: '2026-12-21T08:55:00+01:00',
         existingTriggers: [
             { handler: 'importarAdjuntosBikeLogic', minutes: 5 },
             { handler: 'revisarImportacionProgramadaBikeLogic', minutes: 1 },
@@ -281,7 +281,7 @@ test('la activación migra el activador anterior, se puede repetir y conserva ot
     assert.deepEqual(google.state().triggers, [
         otherTrigger,
         { handler: recoveryHandler, timeZone: 'Europe/Madrid', hour: 9, minute: 15, days: 1 },
-        scheduledOpening('2026-12-20T09:00:00+01:00'),
+        scheduledOpening('2026-12-21T09:00:00+01:00'),
     ]);
     assert.equal(google.state().gmailChecks, 0);
     assert.equal(google.state().batches.length, 0);
@@ -308,21 +308,23 @@ test('la activación muestra el último lote anterior y conserva una pestaña ho
     ]);
 });
 
-test('el horario reduce las consultas después del primer Excel, incluye el cierre y se reinicia al día siguiente', () => {
-    const google = fakeGoogle({ now: '2026-12-20T08:55:00+01:00' });
+test('el horario cambia a las 09:45 y 10:45 y conserva la frecuencia después de importar', () => {
+    const google = fakeGoogle({ now: '2026-12-21T08:55:00+01:00' });
     google.activate();
-    const first = mail('first', '2026-12-20T09:46:00+01:00', workbook);
-    const second = mail('second', '2026-12-20T09:51:00+01:00', secondWorkbook);
+    const first = mail('first', '2026-12-21T09:46:00+01:00', workbook);
+    const second = mail('second', '2026-12-21T09:51:00+01:00', secondWorkbook);
     for (const [time, handler, inbox, checks, interval, opening] of [
-        ['20T09:00', openingHandler, [], 1, 5, '21T09:00'],
-        ['20T09:05', reviewHandler, [], 2, 5, '21T09:00'],
-        ['20T09:18', recoveryHandler, [], 2, 5, '21T09:00'],
-        ['20T09:46', reviewHandler, [], 3, 1, '21T09:00'],
-        ['20T09:47', reviewHandler, [first], 4, 5, '21T09:00'],
-        ['20T09:52', reviewHandler, [first, second], 5, 5, '21T09:00'],
-        ['20T10:32', reviewHandler, [first, second], 6, 10, '21T09:00'],
-        ['20T11:00', reviewHandler, [first, second], 7, undefined, '21T09:00'],
-        ['21T09:00', openingHandler, [], 8, 5, '22T09:00'],
+        ['21T09:00', openingHandler, [], 1, 5, '22T09:00'],
+        ['21T09:05', reviewHandler, [], 2, 5, '22T09:00'],
+        ['21T09:18', recoveryHandler, [], 2, 5, '22T09:00'],
+        ['21T09:45', reviewHandler, [], 3, 1, '22T09:00'],
+        ['21T09:47', reviewHandler, [first], 4, 1, '22T09:00'],
+        ['21T09:52', reviewHandler, [first, second], 5, 1, '22T09:00'],
+        ['21T10:44', reviewHandler, [first, second], 6, 1, '22T09:00'],
+        ['21T10:45', reviewHandler, [first, second], 7, 5, '22T09:00'],
+        ['21T10:50', reviewHandler, [first, second], 8, 5, '22T09:00'],
+        ['21T11:00', reviewHandler, [first, second], 9, undefined, '22T09:00'],
+        ['22T09:00', openingHandler, [], 10, 5, '23T09:00'],
     ]) {
         google.changeInbox(`2026-12-${time}:00+01:00`, inbox);
         google.fireScheduled(handler);
@@ -336,25 +338,61 @@ test('el horario reduce las consultas después del primer Excel, incluye el cier
     }
     assert.deepEqual(google.state().rows, [firstRow, secondRow]);
     assert.deepEqual([...google.state().statusRows.values()][0], [
-        ['Último lote importado', '2026-12-20'],
-        ['Fecha y hora de importación', '20/12/2026 09:52'],
+        ['Último lote importado', '2026-12-21'],
+        ['Fecha y hora de importación', '21/12/2026 09:52'],
         ['Último Excel', 'file-0.xlsx'],
     ]);
 });
 
+test('el viernes programa el lunes y ningún activador consulta Gmail durante el fin de semana', () => {
+    const google = fakeGoogle({ now: '2026-12-18T10:44:00+01:00' });
+    const pendiente = mail('fin-de-semana', '2026-12-19T08:00:00+01:00', workbook);
+    const aperturaDelLunes = scheduledOpening('2026-12-21T09:00:00+01:00');
+    google.activate();
+    assert.deepEqual(google.state().triggers.find(item => item.handler === openingHandler), aperturaDelLunes);
+    const activadorDelViernes = google.state().triggers.find(item => item.handler === reviewHandler);
+    for (const dia of ['19', '20']) {
+        google.changeInbox(`2026-12-${dia}T09:15:00+01:00`, [pendiente]);
+        google.fireScheduled(recoveryHandler);
+        google.fireTrigger(activadorDelViernes);
+        assert.equal(google.state().gmailChecks, 1, dia);
+        assert.equal(google.state().batches.length, 0, dia);
+        assert.ok(!google.state().triggers.some(item => item.handler === reviewHandler), dia);
+        assert.deepEqual(google.state().triggers.find(item => item.handler === openingHandler), aperturaDelLunes);
+    }
+
+    google.changeInbox('2026-12-21T09:00:00+01:00', [pendiente]);
+    google.fireScheduled(openingHandler);
+    assert.equal(google.state().gmailChecks, 2);
+    assert.equal(google.state().batches.length, 1);
+    assert.equal(google.state().triggers.find(item => item.handler === reviewHandler).minutes, 5);
+});
+
+test('activar el importador en fin de semana programa el lunes y permite la importación manual', () => {
+    const recibido = '2026-12-20T09:05:00+01:00';
+    const google = fakeGoogle({ now: recibido, messages: [mail('manual', recibido, workbook)] });
+    google.activate();
+    assert.equal(google.state().gmailChecks, 0);
+    assert.deepEqual(google.state().triggers.find(item => item.handler === openingHandler),
+        scheduledOpening('2026-12-21T09:00:00+01:00'));
+    google.run();
+    assert.deepEqual(google.state().rows, [firstRow]);
+});
+
 test('una consulta con error conserva el mismo activador recurrente para el reintento', () => {
-    const received = '2026-12-20T09:45:00+01:00';
+    const received = '2026-12-21T09:45:00+01:00';
     const first = mail('first', received, workbook);
     const google = fakeGoogle({ now: received, messages: [first], lostResponse: true });
     assert.throws(() => google.activate(), /Respuesta perdida/);
     const pending = google.state().triggers.find(item => item.handler === reviewHandler);
     assert.equal(pending.minutes, 1);
-    google.changeInbox('2026-12-20T09:46:00+01:00', [first]);
+    google.changeInbox('2026-12-21T09:46:00+01:00', [first]);
     google.fireTrigger(pending);
     assert.equal(google.state().batches.length, 1);
-    assert.equal(google.state().triggers.find(item => item.handler === reviewHandler).minutes, 5);
+    assert.equal(google.state().triggers.find(item => item.handler === reviewHandler), pending);
     google.fireTrigger(pending);
-    assert.equal(google.state().gmailChecks, 2);
+    assert.equal(google.state().gmailChecks, 3);
+    assert.equal(google.state().batches.length, 1);
 });
 
 for (const { name, handler, lateHandler } of [
@@ -362,10 +400,10 @@ for (const { name, handler, lateHandler } of [
     { name: 'el respaldo diario activa la revisión si la apertura de las 09:00 no arranca', handler: recoveryHandler, lateHandler: openingHandler },
 ]) {
     test(name, () => {
-        const google = fakeGoogle({ now: '2026-12-20T08:55:00+01:00' });
+        const google = fakeGoogle({ now: '2026-12-21T08:55:00+01:00' });
         google.activate();
         const pending = [...google.state().triggers];
-        google.changeInbox('2026-12-20T09:22:00+01:00', []);
+        google.changeInbox('2026-12-21T09:22:00+01:00', []);
         google.fireScheduled(handler);
         google.fireTrigger(pending.find(item => item.handler === lateHandler));
         assert.equal(google.state().gmailChecks, 1);
@@ -375,20 +413,20 @@ for (const { name, handler, lateHandler } of [
 }
 
 test('si la revisión de cierre llega tarde, desactiva la recurrencia sin consultar Gmail', () => {
-    const google = fakeGoogle({ now: '2026-12-20T10:58:00+01:00' });
+    const google = fakeGoogle({ now: '2026-12-21T10:55:00+01:00' });
     google.activate();
-    google.changeInbox('2026-12-20T11:03:00+01:00', []);
+    google.changeInbox('2026-12-21T11:01:00+01:00', []);
     google.fireScheduled(reviewHandler);
     assert.equal(google.state().gmailChecks, 1);
     assert.ok(!google.state().triggers.some(item => item.handler === reviewHandler));
     assert.ok(google.state().triggers.some(item => item.handler === openingHandler));
 });
 
-test('una revisión que se retrasa mantiene la misma recurrencia mientras no cambie la franja', () => {
-    const google = fakeGoogle({ now: '2026-12-20T09:00:00+01:00' });
+test('una revisión que se retrasa dentro del horario mantiene el mismo activador', () => {
+    const google = fakeGoogle({ now: '2026-12-21T09:00:00+01:00' });
     google.activate();
     const recurring = google.state().triggers.find(item => item.handler === reviewHandler);
-    google.changeInbox('2026-12-20T09:17:00+01:00', []);
+    google.changeInbox('2026-12-21T09:17:00+01:00', []);
     google.fireTrigger(recurring);
     assert.equal(google.state().gmailChecks, 2);
     assert.equal(google.state().triggers.find(item => item.handler === reviewHandler), recurring);
