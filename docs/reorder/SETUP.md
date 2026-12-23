@@ -1,5 +1,7 @@
 # Configurar el editor privado de rutas
 
+> Configuración anterior con OAuth. Para las webs actuales, sigue la [guía pública de GitHub Pages](../PUBLIC_SETUP.md).
+
 El editor usa un cliente OAuth de Google y un despliegue de tipo **Ejecutable de API** en el mismo proyecto estándar de Google Cloud. Puedes probarlo con Live Server y una copia privada del Sheet. [Requisitos de Apps Script](https://developers.google.com/apps-script/api/how-tos/execute)
 
 ## 1. Google Sheets

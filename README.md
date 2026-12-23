@@ -84,7 +84,7 @@ El trabajo de Cloud Run ejecuta Python desde un botón privado del Sheets y cons
 
 Abre `docs/index.html` para usar el escáner de códigos de barras. Su JavaScript y CSS están en `docs/scanner/`.
 
-La [guía de rutas privadas](docs/reorder/SETUP.md#5-cargar-rutas-privadas-desde-el-escáner) explica cómo conectar el escáner a la copia de rutas. La [guía de excesos privados](docs/scanner/EXCESS_SETUP.md) explica cómo probar el alta y el borrado en la copia de excesos.
+La [guía de GitHub Pages sin inicio de sesión](docs/PUBLIC_SETUP.md) explica cómo conectar las rutas y cómo probar el alta y el borrado de excesos.
 
 ### Deploy en GitHub Pages
 
@@ -98,9 +98,9 @@ La [guía de rutas privadas](docs/reorder/SETUP.md#5-cargar-rutas-privadas-desde
 1. Arrastra la carpeta `docs/` a [Netlify Drop](https://app.netlify.com/drop)
 2. O conecta el repositorio de GitHub para deploy automático
 
-### Acceso restringido al editor de rutas
+### Editor de rutas
 
-Abre `docs/reorder.html` para usar el editor de rutas. Lee y guarda las rutas con la cuenta de Google del usuario. La [guía del editor privado](docs/reorder/SETUP.md) explica cómo configurar el Sheet, el ejecutable de Apps Script y Live Server.
+Abre `docs/reorder.html` para usar el editor de rutas. Lee y guarda las rutas mediante la aplicación web de Apps Script configurada en `docs/runtime-config.js`.
 
 ## 🛠️ Tecnologías
 

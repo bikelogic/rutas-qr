@@ -42,6 +42,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('deleteExcesoScanBtn').addEventListener('click', startDeleteExcesoScanner);
     document.getElementById('deleteExcesoStopBtn').addEventListener('click', stopDeleteExcesoScanner);
     document.getElementById('deleteExcesoSearchBtn').addEventListener('click', confirmDeleteExceso);
+    loadSheetData();
 });
 
 async function loadSheetData() {
@@ -54,7 +55,10 @@ async function loadSheetData() {
     statusEl.style.color = '';
 
     try {
-        sheetData = await scannerGoogle.loadRoutes();
+        const result = await callAppsScript('REORDER_WEB_APP_URL', { action: 'loadScanner' });
+        if (!result.ok) throw new Error(result.message || 'No se pudieron cargar las rutas.');
+        if (!Array.isArray(result.rows)) throw new Error('La respuesta de rutas está incompleta.');
+        sheetData = result.rows;
         statusEl.textContent = '✅ Rutas cargadas';
         statusEl.className = 'status success';
         lastUpdate.textContent = `Última actualización: ${new Date().toLocaleString('es-ES')}`;
@@ -70,7 +74,6 @@ async function loadSheetData() {
         statusEl.className = 'status error';
     } finally {
         refreshBtn.disabled = false;
-        refreshBtn.querySelector('.btn-text').textContent = sheetData ? 'Recargar' : 'Conectar con Google';
         document.getElementById('startBtn').disabled = isScanning || !sheetData;
         document.getElementById('manualBtn').disabled = !sheetData;
     }
@@ -984,7 +987,8 @@ async function updateExcess(request, statusEl, submitBtn, message, closeModal) {
     submitBtn.disabled = true;
 
     try {
-        const result = await scannerGoogle.updateExcess(request);
+        const result = await callAppsScript('EXCESOS_WEB_APP_URL', request);
+        if (!result.ok) throw new Error(result.message || 'No s’ha pogut completar l’operació.');
         statusEl.textContent = '✅ ' + result.message;
         statusEl.className = 'exceso-status success';
         navigator.vibrate?.([100, 50, 100, 50, 200]);

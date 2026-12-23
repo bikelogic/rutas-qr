@@ -9,6 +9,27 @@ const REORDER_ZONE_COLS = {
 };
 const REORDER_ZONE_IDS = Object.keys(REORDER_ZONE_COLS);
 
+function doGet() {
+  return reorderJson_({ ok: true, service: 'routes' });
+}
+
+function doPost(event) {
+  let data;
+  try {
+    data = JSON.parse(event.postData.contents);
+  } catch {
+    return reorderJson_({ ok: false, message: 'El cos de la petició ha de ser JSON.' });
+  }
+  if (!['loadReorder', 'loadScanner', 'saveReorder'].includes(data?.action)) {
+    return reorderJson_({ ok: false, message: 'L’acció de rutes no és vàlida.' });
+  }
+  return reorderJson_(applyRouteRequest_(data, PropertiesService.getScriptProperties()));
+}
+
+function reorderJson_(result) {
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+
 function reorderRoutes(data) {
   const properties = PropertiesService.getScriptProperties();
   const email = Session.getActiveUser().getEmail().trim().toLowerCase();
@@ -17,7 +38,10 @@ function reorderRoutes(data) {
   if (!email || !allowed.includes(email)) {
     return { ok: false, status: 'forbidden', message: 'Aquest compte no té accés al reordenador.' };
   }
+  return applyRouteRequest_(data, properties);
+}
 
+function applyRouteRequest_(data, properties) {
   const spreadsheetId = properties.getProperty('REORDER_SPREADSHEET_ID')?.trim();
   if (!spreadsheetId) {
     return { ok: false, message: 'Falta REORDER_SPREADSHEET_ID a les propietats de l’script.' };

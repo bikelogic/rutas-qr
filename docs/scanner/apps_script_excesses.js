@@ -8,6 +8,24 @@ const EXCESS_HEADERS = [
   'VOLUM (cm³)', 'PES VOL', 'EXCÉS', 'IMPORT',
 ];
 
+function doGet() {
+  return excessJson_({ ok: true, service: 'excesses' });
+}
+
+function doPost(event) {
+  let data;
+  try {
+    data = JSON.parse(event.postData.contents);
+  } catch {
+    return excessJson_({ ok: false, message: 'El cos de la petició ha de ser JSON.' });
+  }
+  return excessJson_(applyExcessRequest_(data, PropertiesService.getScriptProperties()));
+}
+
+function excessJson_(result) {
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+
 function manageExcess(request) {
   const properties = PropertiesService.getScriptProperties();
   const allowed = (properties.getProperty('EXCESOS_ALLOWED_EMAIL') || '').trim().toLowerCase();
@@ -15,7 +33,10 @@ function manageExcess(request) {
   if (!allowed || email !== allowed) {
     return { ok: false, status: 'forbidden', message: 'Aquest compte no té permís per modificar excessos.' };
   }
+  return applyExcessRequest_(request, properties);
+}
 
+function applyExcessRequest_(request, properties) {
   const action = request?.action;
   const barcode = typeof request?.barcode === 'string' ? request.barcode.trim() : '';
   if (!/^\d{10}$/.test(barcode) || !['addExceso', 'deleteExceso'].includes(action)) {
@@ -23,7 +44,7 @@ function manageExcess(request) {
   }
 
   const spreadsheetId = properties.getProperty('EXCESOS_SPREADSHEET_ID')?.trim();
-  if (!spreadsheetId) return { ok: false, message: 'Falta configurar el full privat d’excessos.' };
+  if (!spreadsheetId) return { ok: false, message: 'Falta EXCESOS_SPREADSHEET_ID a les propietats de l’script.' };
 
   const [day, month, year] = Utilities.formatDate(new Date(), 'Europe/Madrid', 'dd.MM.yyyy').split('.').map(Number);
   const sheetName = `${MESES_CATALAN[month - 1]} ${year}`;
