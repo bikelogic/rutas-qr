@@ -5,7 +5,7 @@ const IMPORT_STATUS_SHEET_NAME = 'Importación Gmail';
 const IMPORT_STATUS_METADATA_KEY = 'bikelogic_email_import_status';
 const IMPORT_OPEN = 9 * 60;
 const IMPORT_PEAK_START = 9 * 60 + 45;
-const IMPORT_PEAK_END = 10 * 60 + 30;
+const IMPORT_PEAK_END = 10 * 60 + 45;
 const IMPORT_CLOSE = 11 * 60;
 const IMPORT_TRIGGER = 'revisarImportacionAgendadaBikeLogic';
 const IMPORT_OPEN_TRIGGER = 'abrirImportacionProgramadaBikeLogic';
@@ -45,10 +45,6 @@ function activarImportacionAutomaticaBikeLogic() {
     Sheets.Spreadsheets.batchUpdate({
       requests: [...status.setup, solicitudEstadoDeImportacion(status.sheetId, last)],
     }, spreadsheetId);
-    const scheduleKey = claveDeHorarioImportacion(spreadsheetId);
-    const importedDay = last?.day ?? '';
-    properties.setProperty(scheduleKey, JSON.stringify({ importedDay }));
-
     const previous = activadoresDeImportacion([
       IMPORT_TRIGGER, IMPORT_OPEN_TRIGGER, IMPORT_RECOVERY_TRIGGER,
       'revisarImportacionProgramadaBikeLogic', 'importarAdjuntosBikeLogic',
@@ -80,8 +76,8 @@ function abrirImportacionBikeLogic(esRespaldo) {
   lock.waitLock(10000);
   try {
     const now = new Date();
-    const { minute } = horaLocalDeImportacion(now);
-    const abierta = minute >= IMPORT_OPEN && minute < IMPORT_CLOSE;
+    const { day, minute } = horaLocalDeImportacion(now);
+    const abierta = esLaborableDeImportacion(day) && minute >= IMPORT_OPEN && minute <= IMPORT_CLOSE;
     const uid = PropertiesService.getUserProperties().getProperty(IMPORT_INTERVAL_PROPERTY)?.split(':')[0];
     const recurrente = activadoresDeImportacion([IMPORT_TRIGGER]).some(trigger => trigger.getUniqueId() === uid);
     if (esRespaldo && (!abierta || recurrente)) return;
@@ -105,8 +101,8 @@ function revisarImportacionAgendadaBikeLogic(event) {
     if (uid !== String(event.triggerUid)) return;
     if (!activadoresDeImportacion([IMPORT_TRIGGER]).some(trigger => trigger.getUniqueId() === uid)) return;
 
-    const { minute } = horaLocalDeImportacion(new Date());
-    if (minute < IMPORT_OPEN || minute > IMPORT_CLOSE) {
+    const { day, minute } = horaLocalDeImportacion(new Date());
+    if (!esLaborableDeImportacion(day) || minute < IMPORT_OPEN || minute > IMPORT_CLOSE) {
       ajustarActivadorDeImportacion();
       return;
     }
@@ -128,18 +124,14 @@ function ajustarActivadorDeImportacion() {
   const previous = activadoresDeImportacion([IMPORT_TRIGGER]);
   const { day, minute } = horaLocalDeImportacion(new Date());
   const userProperties = PropertiesService.getUserProperties();
-  if (minute < IMPORT_OPEN || minute >= IMPORT_CLOSE) {
+  if (!esLaborableDeImportacion(day) || minute < IMPORT_OPEN || minute >= IMPORT_CLOSE) {
     for (const trigger of previous) ScriptApp.deleteTrigger(trigger);
     userProperties.deleteProperty(IMPORT_INTERVAL_PROPERTY);
-    console.log('Horario de importación cerrado. Las revisiones se reanudarán por la mañana.');
+    console.log('Horario de importación cerrado. Las revisiones seguirán en la próxima apertura programada.');
     return;
   }
 
-  const properties = PropertiesService.getScriptProperties();
-  const key = claveDeHorarioImportacion(obtenerIdDeImportacion(properties));
-  const { importedDay } = leerHorarioImportacion(properties, key);
-  const peak = minute >= IMPORT_PEAK_START && minute < IMPORT_PEAK_END;
-  const interval = peak ? (importedDay === day ? 5 : 1) : (importedDay === day ? 10 : 5);
+  const interval = minute >= IMPORT_PEAK_START && minute < IMPORT_PEAK_END ? 1 : 5;
   const [current] = previous;
   if (previous.length === 1 && userProperties.getProperty(IMPORT_INTERVAL_PROPERTY) === `${current.getUniqueId()}:${interval}`) return;
 
@@ -156,8 +148,14 @@ function activadoresDeImportacion(handlers) {
 
 function programarAperturaDeImportacion(now) {
   const { day, minute } = horaLocalDeImportacion(now);
-  const tomorrow = new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const opening = fechaDeRevisionImportacion(minute < IMPORT_OPEN ? day : tomorrow, IMPORT_OPEN);
+  const fecha = new Date(`${day}T00:00:00Z`);
+  if (minute >= IMPORT_OPEN) fecha.setUTCDate(fecha.getUTCDate() + 1);
+  let siguienteDia = fecha.toISOString().slice(0, 10);
+  while (!esLaborableDeImportacion(siguienteDia)) {
+    fecha.setUTCDate(fecha.getUTCDate() + 1);
+    siguienteDia = fecha.toISOString().slice(0, 10);
+  }
+  const opening = fechaDeRevisionImportacion(siguienteDia, IMPORT_OPEN);
   const previous = activadoresDeImportacion([IMPORT_OPEN_TRIGGER]);
   ScriptApp.newTrigger(IMPORT_OPEN_TRIGGER).timeBased().at(opening).create();
   for (const trigger of previous) ScriptApp.deleteTrigger(trigger);
@@ -169,18 +167,15 @@ function horaLocalDeImportacion(date) {
   return { day, minute: Number(hour) * 60 + Number(minute) };
 }
 
+function esLaborableDeImportacion(day) {
+  const diaSemana = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return diaSemana >= 1 && diaSemana <= 5;
+}
+
 function fechaDeRevisionImportacion(day, minute) {
   const hour = String(Math.floor(minute / 60)).padStart(2, '0');
   const minutes = String(minute % 60).padStart(2, '0');
   return Utilities.parseDate(`${day} ${hour}:${minutes}`, IMPORT_TIME_ZONE, 'yyyy-MM-dd HH:mm');
-}
-
-function claveDeHorarioImportacion(spreadsheetId) {
-  return `IMPORT_SCHEDULE_${spreadsheetId}`;
-}
-
-function leerHorarioImportacion(properties, key) {
-  return JSON.parse(properties.getProperty(key) ?? '{}');
 }
 
 function ejecutarImportacionBikeLogic() {
@@ -189,7 +184,6 @@ function ejecutarImportacionBikeLogic() {
   try {
     const properties = PropertiesService.getScriptProperties();
     const spreadsheetId = obtenerIdDeImportacion(properties);
-    const scheduleKey = claveDeHorarioImportacion(spreadsheetId);
     const label = obtenerEtiquetaDeImportacion(properties);
     let startDay = properties.getProperty('IMPORT_START_DAY');
     if (!startDay) {
@@ -259,7 +253,6 @@ function ejecutarImportacionBikeLogic() {
         importedRows += rows.length;
       }
     }
-    properties.setProperty(scheduleKey, JSON.stringify({ importedDay: activeDay }));
     console.log(`Importación finalizada. ${importedFiles} Excel, ${importedRows} filas añadidas, ${failedFiles} adjuntos con incidencias y ${skippedFiles} ya revisados.`);
   } finally {
     lock.releaseLock();
