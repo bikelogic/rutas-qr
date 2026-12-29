@@ -56,6 +56,20 @@ const BIKELOGIC_DEFAULT_PROFILE = {
   },
 };
 
+// Prueba de solo lectura para el editor. No abre diálogos ni inicia el trabajo.
+function comprobarAccesoRutasBikeLogic() {
+  const scopes = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL).getAuthorizedScopes();
+  if (scopes) {
+    const permisos = ['cloud-platform', 'script.container.ui', 'script.external_request', 'spreadsheets.currentonly'];
+    for (const permiso of permisos) {
+      const concedido = scopes.includes(`https://www.googleapis.com/auth/${permiso}`);
+      console.log(`${permiso} — ${concedido ? 'concedido' : 'no aparece entre los permisos concedidos'}`);
+    }
+  }
+  ultimaEjecucionBikeLogic(urlJobBikeLogic());
+  console.log('Consulta de Cloud Run correcta. No se ha iniciado ningún cálculo.');
+}
+
 function ejecutarRutasEnLaNube() {
   const ui = SpreadsheetApp.getUi();
   try {
@@ -327,7 +341,24 @@ function solicitarCloudRunBikeLogic(url, method) {
   const response = UrlFetchApp.fetch(url, options);
   const status = response.getResponseCode();
   if (status === 401 || status === 403) {
-    throw new Error('Cloud Run ha denegado la solicitud. Revisa la autorización de Google y los permisos del trabajo.');
+    const operation = method === 'post' ? 'iniciar el cálculo' : 'consultar la última ejecución';
+    const prefix = `Cloud Run (HTTP ${status}) al ${operation}.`;
+    if (status === 401) throw new Error(`${prefix} Vuelve a autorizar Apps Script con la cuenta de rutas.`);
+    let details;
+    try {
+      details = JSON.parse(response.getContentText())?.error?.details;
+    } catch {
+      // No mostrar respuestas sin procesar en la hoja.
+    }
+    const reason = Array.isArray(details) && details.find(detail => detail?.reason)?.reason;
+    if (reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT') {
+      throw new Error(`${prefix} Revisa que cloud-platform figure en appsscript.json y esté autorizado en Apps Script.`);
+    }
+    if (reason === 'SERVICE_DISABLED') {
+      throw new Error(`${prefix} Revisa que la API de Cloud Run esté habilitada en el proyecto de Apps Script.`);
+    }
+    const permission = method === 'post' ? 'run.jobs.run' : 'run.executions.list';
+    throw new Error(`${prefix} Revisa la cuenta de Sheets y los permisos del trabajo (${permission}).`);
   }
   if (status === 404) throw new Error('Cloud Run no encuentra el trabajo configurado en BIKELOGIC_CLOUD_JOB.');
   if (status < 200 || status >= 300) throw new Error(`Cloud Run devolvió un error HTTP ${status}.`);
