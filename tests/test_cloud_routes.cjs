@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../docs/cloud/apps_script_cloud_routes.js'), 'utf8');
+const { oauthScopes } = require('../docs/cloud/appsscript.json');
 const defaultLine = [[41.48, 2.08], [41.49, 2.09]];
 const testProfile = { name: 'Aquest dia', lines: { Indust: defaultLine, Centre: defaultLine, Mirasol: defaultLine } };
 const testSelection = { Indust: testProfile.name, Centre: testProfile.name, Mirasol: testProfile.name };
@@ -18,6 +19,7 @@ function fakeAppsScript(scenario = {}) {
     const calls = [];
     const alerts = [];
     const dialogs = [];
+    const logs = [];
     let rows = [
         ['Perfil', 'Indústria', 'Centre', 'Mira-sol'],
         [testProfile.name, ...Object.values(testProfile.lines).map(line => JSON.stringify(line))],
@@ -44,6 +46,7 @@ function fakeAppsScript(scenario = {}) {
         },
     };
     const context = vm.createContext({
+        console: { log: message => logs.push(message) },
         SpreadsheetApp: {
             getUi: () => ({ alert: message => alerts.push(message), showModalDialog: dialog => dialogs.push(dialog.file) }),
             getActiveSpreadsheet: () => ({
@@ -67,10 +70,9 @@ function fakeAppsScript(scenario = {}) {
         },
         ScriptApp: {
             AuthMode: { FULL: 'FULL' },
-            requireScopes(mode, scopes) {
+            getAuthorizationInfo(mode) {
                 assert.equal(mode, 'FULL');
-                assert.deepEqual(Array.from(scopes), ['https://www.googleapis.com/auth/script.container.ui']);
-                if (scenario.uiPermissionMissing) throw new Error('Autoriza el permiso del selector');
+                return { getAuthorizedScopes: () => scenario.scopes === undefined ? oauthScopes : scenario.scopes };
             },
             getOAuthToken: () => 'token-de-prueba',
         },
@@ -83,15 +85,18 @@ function fakeAppsScript(scenario = {}) {
                 assert.ok(snapshot);
                 assert.ok(flushes);
             }
+            const denied = scenario.code && options.method === (scenario.deniedMethod ?? 'get');
             return {
-                getResponseCode: () => scenario.code ?? 200,
-                getContentText: () => JSON.stringify({ executions: scenario.found ?? [] }),
+                getResponseCode: () => denied ? scenario.code : 200,
+                getContentText: () => denied
+                    ? scenario.body ?? JSON.stringify({ error: { details: [{ reason: scenario.reason }] } })
+                    : JSON.stringify({ executions: scenario.found ?? [] }),
             };
         } },
     });
     vm.runInContext(script, context);
     return {
-        context, alerts, calls, dialogs,
+        context, alerts, calls, dialogs, logs,
         snapshot: () => JSON.parse(snapshot || 'null'),
         removeProfiles() { rows = []; },
         changeSheet(next) { identity = next; },
@@ -104,7 +109,15 @@ for (const scenario of [
     { name: 'solicita un cálculo con la línea previsualizada', methods: ['get', 'post'], message: /Càlcul sol·licitat/, saved: true },
     { name: 'evita cambiar el perfil durante un cálculo', found: [{}], methods: ['get'], error: /càlcul en curs/ },
     { name: 'protege el destino de una copia', sheet: 'another-sheet', methods: [], error: /revisa/i },
-    { name: 'informa de una falta de permisos', code: 403, methods: ['get'], error: /permisos/ },
+    { name: 'identifica una autorización no válida', code: 401, methods: ['get'], error: /401.*consultar.*autorizar/ },
+    { name: 'identifica la falta del ámbito de Cloud', code: 403, reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT',
+        methods: ['get'], error: /403.*consultar.*cloud-platform/ },
+    { name: 'identifica la API deshabilitada', code: 403, reason: 'SERVICE_DISABLED',
+        methods: ['get'], error: /403.*API de Cloud Run/ },
+    { name: 'tolerar un rechazo sin JSON', code: 403, body: '<html>Error</html>',
+        methods: ['get'], error: /403.*consultar.*run\.executions\.list/ },
+    { name: 'distingue el rechazo al iniciar el cálculo', code: 403, deniedMethod: 'post',
+        methods: ['get', 'post'], saved: true, error: /403.*iniciar.*run\.jobs\.run/ },
     { name: 'pide actualizar una vista con líneas antiguas', preview: '{}', methods: ['get'], error: /ha canviat/ },
 ]) {
     test(scenario.name, () => {
@@ -129,13 +142,31 @@ test('el botón abre el mapa en la hoja configurada', () => {
     assert.equal(google.calls.length, 0);
 });
 
-test('el botón solicita autorización antes de abrir el selector cuando falta el permiso', () => {
-    const google = fakeAppsScript({ uiPermissionMissing: true });
-    assert.throws(() => google.context.ejecutarRutasEnLaNube(), /autoriza el permiso/i);
-    assert.deepEqual(google.dialogs, []);
-    assert.deepEqual(google.alerts, []);
-    assert.deepEqual(google.calls, []);
-});
+for (const scenario of [
+    { name: 'consulta Cloud Run con permisos completos' },
+    { name: 'consulta Cloud Run aunque Google no enumere los permisos', scopes: null },
+    { name: 'indica si falta cloud-platform y conserva el error de la consulta',
+        scopes: oauthScopes.filter(scope => !scope.endsWith('/cloud-platform')),
+        code: 403, reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' },
+]) {
+    test(`diagnóstico desde el editor — ${scenario.name}`, () => {
+        const google = fakeAppsScript(scenario);
+        const check = () => google.context.comprobarAccesoRutasBikeLogic();
+        if (scenario.code) {
+            assert.throws(check, /403.*cloud-platform/);
+            assert.match(google.logs.join('\n'), /cloud-platform — no aparece/);
+            assert.doesNotMatch(google.logs.join('\n'), /consulta de Cloud Run correcta/i);
+        } else {
+            check();
+            assert.match(google.logs.at(-1), /consulta de Cloud Run correcta/i);
+        }
+        assert.doesNotMatch(google.logs.join('\n'), /token-de-prueba/);
+        assert.deepEqual(google.dialogs, []);
+        assert.deepEqual(google.alerts, []);
+        assert.deepEqual(google.calls, ['get']);
+        assert.equal(google.snapshot(), null);
+    });
+}
 
 test('muestra el resultado publicado en Cloud Run', () => {
     const google = fakeAppsScript({ found: [{ completionTime: '2026-12-20T08:03:00Z',

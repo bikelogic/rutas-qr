@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Política de privacidad | BikeLogic</title>
+    <link rel="stylesheet" href="site-info.css">
+</head>
+<body class="site-info-page">
+    <main>
+        <a class="site-info-home" href="./">BikeLogic</a>
+        <h1>Política de privacidad</h1>
+        <p>BikeLogic ayuda a preparar rutas de reparto, localizar envíos por su código de barras y registrar excesos de peso o volumen.</p>
+
+        <h2>Cálculo de rutas y autorización de Google</h2>
+        <p>El botón de Google Sheets usa la autorización de Google de la persona que lo pulsa para abrir el selector de rutas y solicitar o consultar un cálculo en Cloud Run. El trabajo lee los códigos de envío, el número de piezas, los nombres de cliente, las instrucciones y las direcciones de la hoja configurada. Usa esos datos para preparar la ruta y guarda el resultado en esa misma hoja.</p>
+        <p>Las direcciones que necesitan coordenadas se envían a Google Maps Geocoding. El cálculo usa un modelo de limpieza de direcciones que se ejecuta en Cloud Run. Google Cloud Storage guarda el modelo, el archivo de correcciones y una caché temporal de direcciones y coordenadas. Las entradas de geocodificación caducan a los 30 días.</p>
+
+        <h2>Importación desde Gmail</h2>
+        <p>Cuando está activado, un Apps Script separado revisa los mensajes con la etiqueta configurada, lee sus adjuntos Excel e importa a Google Sheets las columnas necesarias para preparar el reparto. Para leer cada Excel, el importador crea una copia temporal en Google Drive y la elimina al terminar.</p>
+
+        <h2>Escáner y reordenador web</h2>
+        <p>Las dos herramientas se alojan en GitHub Pages y consultan los datos de reparto a través de Google Apps Script. La configuración actual permite acceder sin iniciar sesión. Cualquier visitante con el enlace puede consultar los datos que devuelven estas herramientas, como direcciones, códigos de envío, número de piezas y nombres de cliente. También puede guardar cambios de orden y registrar o borrar excesos mediante las operaciones disponibles.</p>
+        <p>El escáner pide permiso para usar la cámara cuando lo activas. La lectura del código de barras se hace en el navegador. Las imágenes de la cámara no se envían a BikeLogic. Cuando registras un exceso, se escribe en la hoja correspondiente con los datos del envío y las medidas que introduces.</p>
+
+        <h2>Conservación y contacto</h2>
+        <p>Los registros operativos se guardan en Google Sheets. La importación sustituye el lote de entrada anterior al recibir el primer Excel válido de un nuevo día. Los excesos se conservan en su hoja hasta que se eliminan.</p>
+        <p>Si tienes preguntas sobre el tratamiento de datos o quieres solicitar acceso, rectificación o supresión, escribe a <a href="mailto:bikelogic1@gmail.com">bikelogic1@gmail.com</a>. Puedes retirar el permiso del botón de cálculo desde las <a href="https://myaccount.google.com/connections">conexiones de tu cuenta de Google</a>.</p>
+
+        <footer class="site-info-footer">
+            <a href="condiciones.html">Condiciones de uso</a>
+        </footer>
+    </main>
+</body>
+</html>
