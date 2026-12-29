@@ -65,7 +65,15 @@ function fakeAppsScript(scenario = {}) {
                 ([, quoted, plain]) => quoted?.replaceAll('""', '"') ?? plain,
             )),
         },
-        ScriptApp: { getOAuthToken: () => 'token-de-prueba' },
+        ScriptApp: {
+            AuthMode: { FULL: 'FULL' },
+            requireScopes(mode, scopes) {
+                assert.equal(mode, 'FULL');
+                assert.deepEqual(Array.from(scopes), ['https://www.googleapis.com/auth/script.container.ui']);
+                if (scenario.uiPermissionMissing) throw new Error('Autoriza el permiso del selector');
+            },
+            getOAuthToken: () => 'token-de-prueba',
+        },
         UrlFetchApp: { fetch(url, options) {
             assert.equal(options.headers.Authorization, 'Bearer token-de-prueba');
             calls.push(options.method);
@@ -119,6 +127,14 @@ test('el botón abre el mapa en la hoja configurada', () => {
     assert.deepEqual(google.dialogs, ['route_profiles']);
     assert.match(google.alerts.at(-1), /revisa/i);
     assert.equal(google.calls.length, 0);
+});
+
+test('el botón solicita autorización antes de abrir el selector cuando falta el permiso', () => {
+    const google = fakeAppsScript({ uiPermissionMissing: true });
+    assert.throws(() => google.context.ejecutarRutasEnLaNube(), /autoriza el permiso/i);
+    assert.deepEqual(google.dialogs, []);
+    assert.deepEqual(google.alerts, []);
+    assert.deepEqual(google.calls, []);
 });
 
 test('muestra el resultado publicado en Cloud Run', () => {

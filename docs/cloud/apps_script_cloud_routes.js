@@ -57,6 +57,7 @@ const BIKELOGIC_DEFAULT_PROFILE = {
 };
 
 function ejecutarRutasEnLaNube() {
+  ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, ['https://www.googleapis.com/auth/script.container.ui']);
   const ui = SpreadsheetApp.getUi();
   try {
     urlJobBikeLogic();
